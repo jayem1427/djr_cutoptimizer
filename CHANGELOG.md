@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+Lessons from a 1/4" 3-flute ramp that welded aluminium on its first helix (2°, 0.030 mm chip at the wall, 9.9 mm deep).
+
+**The optimizer picks the ramp angle.** Angles from 0.5° up to *Max ramp angle* are tried and the one that descends fastest inside your force, slope, power, torque and chip limits wins. A steeper ramp now comes down to the max; before, the angle could only go up, so a tool default of 2° went through untouched. Blank *Max ramp angle* now means 3°, a typical tool-maker figure: the end teeth only clear the floor up to their end clearance angle, which no force model sees.
+
+**One helix lap cuts at most half the tool diameter deep.** Steeper angles that would cut deeper are infeasible, so chips have less to climb out of.
+
+**Min ramp chip.** New limit under *More limits*: the thinnest chip a helical ramp may take at the wall. Blank = 80 % of the material's max chip (0.041 mm for a 1/4" tool in wrought aluminium). The ramp feed is optimized to stay above it, and a current ramp under it is flagged: thin chips rub, heat the aluminium and weld it to the flutes.
+
+**Chip evacuation and centre-cutting warnings.** The verdict warns when one ramp goes deeper than the tool is wide (blow air or MQL down the hole, use a larger helix, or predrill), and when the helix is narrower than the tool, so its centre cuts at almost no surface speed. The depth comes from the operation's stepdown; a single-depth 2D adaptive doesn't carry one, so enter it.
+
 ## v0.7.0 — 2026-11-27
 
 Lessons from a slow 3D adaptive (R2, a 3/8" 3-flute in 6061), where the helical ramp took 3.4 of the op's 5 minutes.

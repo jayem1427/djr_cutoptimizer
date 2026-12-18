@@ -21,6 +21,17 @@
   const RAD = Math.PI / 180;
   const ANGLE_STEP = 0.25;            // degrees between the ramp angles tried
   const ANGLE_MAX = 15;               // never suggest a steeper helix than this
+  const ANGLE_MIN = 0.5;              // never suggest a shallower helix than this
+  /* Max ramp angle when the limit is blank: a typical tool-maker figure for an aluminium end mill.
+     The end teeth only clear the floor up to their end clearance angle; steeper than that the heel
+     of the end face rubs, which no force model sees. */
+  const ANGLE_CEIL_DEFAULT = 3;
+  /* Deepest slot one lap of the helix may cut, as a share of the tool diameter: the chips of a
+     full-width slot have to climb out of a closed hole. */
+  const PITCH_MAX_D = 0.5;
+  /* Thinnest chip a ramp may take at the wall, as a share of the material's max chip: thinner,
+     the edge rubs, heats the aluminium and welds it to the flutes. */
+  const RAMP_CHIP_FRAC = 0.8;
 
   const pos = v => typeof v === "number" && isFinite(v) && v > 0;
 
@@ -43,21 +54,41 @@
     return out;
   }
 
-  /* Ramp angles to try: from the operation's angle up to maxAngle (inclusive), in
-     ANGLE_STEP steps. Only ever steeper than now: a shallower helix is never faster to descend
-     at the same chip, and the operation's angle may be what the tool maker allows. */
+  /* Ramp angles to try: every ANGLE_STEP from ANGLE_MIN up to maxAngle (blank =
+     ANGLE_CEIL_DEFAULT), plus the operation's own angle if it is inside that range. A steeper
+     angle than maxAngle is never kept: it comes down. maxAngle null = the angle can't be
+     changed, so only the current one is tried. */
   function anglesToTry(current, maxAngle) {
     if (!pos(current)) return [];
-    const top = pos(maxAngle) ? Math.min(maxAngle, ANGLE_MAX) : current;
-    const out = [current];
-    if (top <= current + 1e-9) return out;
-    let a = Math.ceil((current + 1e-9) / ANGLE_STEP) * ANGLE_STEP;
-    for (; a < top - 1e-9; a += ANGLE_STEP) out.push(Math.round(a * 1000) / 1000);
+    if (maxAngle === null) return [current];
+    const top = Math.min(pos(maxAngle) ? maxAngle : ANGLE_CEIL_DEFAULT, ANGLE_MAX);
+    const out = [];
+    for (let a = ANGLE_MIN; a < top - 1e-9; a += ANGLE_STEP) out.push(Math.round(a * 1000) / 1000);
     out.push(Math.round(top * 1000) / 1000);
-    return out;
+    if (current < top - 1e-9 && current >= ANGLE_MIN && !out.some(a => Math.abs(a - current) < 1e-9)) out.push(current);
+    return out.sort((x, y) => x - y);
   }
 
-  /* Pick the ramp angle that descends fastest.
+  /* Deepest slot one helix lap may cut for a tool of diameter D. */
+  function maxPitch(D) { return pos(D) ? PITCH_MAX_D * D : NaN; }
+
+  /* Thinnest chip (hex, mm) the ramp may take at the wall: the user's own minimum when set,
+     else RAMP_CHIP_FRAC of the max chip. */
+  function minRampChip(hexMax, userMin) {
+    if (pos(userMin)) return userMin;
+    return pos(hexMax) ? RAMP_CHIP_FRAC * hexMax : NaN;
+  }
+
+  /* Why a ramp is likely to trap chips, or null. depth = how far one ramp goes down (mm),
+     dia = smallest helix centre diameter, D = tool diameter. */
+  function evacuationRisk(depth, dia, D) {
+    const out = [];
+    if (pos(depth) && pos(D) && depth > D + 1e-9) out.push("deep");
+    if (pos(dia) && pos(D) && dia < D - 1e-9) out.push("centre");
+    return out.length ? out : null;
+  }
+
+  /* Pick the ramp angle that descends fastest inside the limits.
      evalAngle(angle) -> { vf } (centre feed, mm/min) or null when that angle isn't feasible.
      Ties within 1 % keep the shallower angle (easier on the tool for the same time).
      Returns { angle, vf, descent, result } or null when no angle works. */
@@ -87,6 +118,7 @@
   /* Minutes to ramp down depth mm at a given descent rate. */
   function rampMinutes(depth, descentRate) { return pos(depth) && pos(descentRate) ? depth / descentRate : NaN; }
 
-  return { ANGLE_STEP, ANGLE_MAX, helixK, pitch, descent, diameters, anglesToTry, chooseAngle,
+  return { ANGLE_STEP, ANGLE_MAX, ANGLE_MIN, ANGLE_CEIL_DEFAULT, PITCH_MAX_D, RAMP_CHIP_FRAC,
+    maxPitch, minRampChip, evacuationRisk, helixK, pitch, descent, diameters, anglesToTry, chooseAngle,
     minChipAtFullFeed, edgeFz, rampMinutes };
 });
