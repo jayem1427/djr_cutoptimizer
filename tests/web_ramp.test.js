@@ -9,10 +9,40 @@ const C = require("../web/optimizer.js");
 const near = (got, want, tol, label) =>
   assert.ok(Math.abs(got - want) <= tol, `${label}: got ${got}, want ${want} ± ${tol}`);
 
-test("helix wall multiplier", () => {
-  near(1 / R.helixK(6, 9.525), 2.5875, 1e-3, "6 mm helix");
-  near(1 / R.helixK(9.525, 9.525), 2, 1e-9, "helix as wide as the tool");
-  assert.ok(Number.isNaN(R.helixK(0, 9.525)));
+// Between two teeth the whole tool moves by the centre feed per tooth, and the ramp cuts full
+// width, so the thickest chip is the centre feed per tooth at any helix diameter. This walks the
+// real tooth path: tip = centre(t) + R·u(ωt), chip = R − distance from the tool centre to the
+// surface the previous tooth left on the same ray.
+function simMaxChip(D, Dh, fz, z) {
+  const R0 = D / 2, Rh = Dh / 2, w = 2 * Math.PI, om = fz * z / Rh;
+  const c = t => [Rh * Math.cos(om * t), Rh * Math.sin(om * t)];
+  let best = 0;
+  for (let i = 1; i < 360; i++) {
+    const t = 5 + i / 360, th = w * t, [cx, cy] = c(t);
+    const q = s => { const [px, py] = c(s), a = w * s + 2 * Math.PI / z;
+      return [px + R0 * Math.cos(a) - cx, py + R0 * Math.sin(a) - cy]; };
+    const f = s => { const [x, y] = q(s); return Math.sin(Math.atan2(y, x) - th); };
+    let lo = t - 1 / z - 0.08, hi = t - 1 / z + 0.08;
+    if (f(lo) * f(hi) > 0) continue;
+    for (let k = 0; k < 60; k++) { const m = (lo + hi) / 2; if (f(lo) * f(m) <= 0) hi = m; else lo = m; }
+    const [x, y] = q((lo + hi) / 2);
+    best = Math.max(best, R0 - Math.hypot(x, y));
+  }
+  return best;
+}
+test("ramp chip is the centre feed per tooth at every helix diameter", () => {
+  for (const [D, Dh] of [[6.35, 15], [6.35, 8], [6.35, 6.35], [9.525, 6], [6.35, 3.175]])
+    near(simMaxChip(D, Dh, 0.03, 3), 0.03, 3e-4, `D ${D} on a Ø${Dh} helix`);
+  near(R.rampFz(2160, 24000, 3), 0.03, 1e-12, "rampFz");
+  assert.ok(Number.isNaN(R.rampFz(0, 24000, 3)));
+});
+
+test("ramp feed is held to the cutting feed unless that thins the chip under the minimum", () => {
+  assert.equal(R.capRampFeed(2000, 5000, 0.04, 24000, 3), 2000);       // under the cutting feed: kept
+  assert.equal(R.capRampFeed(3600, 3000, 0.04, 24000, 3), 3000);       // capped; 3000 is 0.0417 mm, fine
+  assert.equal(R.capRampFeed(3600, 2000, 0.04, 24000, 3), 2880);       // cap would give 0.028: lifted to 0.04
+  assert.equal(R.capRampFeed(2500, 2000, 0.04, 24000, 3), 2500);       // never above the feed inside the limits
+  assert.equal(R.capRampFeed(3600, 2000, NaN, 24000, 3), 2000);
 });
 
 test("pitch and descent", () => {
@@ -23,9 +53,9 @@ test("pitch and descent", () => {
   assert.ok(Number.isNaN(R.descent(0, 3)));
 });
 
-test("R2's current ramp rubs at the wall", () => {
-  const k = R.helixK(6, 9.525), fz = R.edgeFz(275, 16000, 3, k);
-  near(fz, 0.0148, 2e-4, "edge feed per tooth");
+test("R2's current ramp rubs", () => {
+  const fz = R.rampFz(275, 16000, 3);
+  near(fz, 0.00573, 2e-5, "feed per tooth");
   // as a full-width slot the average chip is 2/π of fz
   const c = C.describe(C.normTool({ D: 9.525, z: 3, helix: 45, kc1: 295, mc: 0.25, rake: 0, kappa: 90 }),
     16000, 9.525, R.pitch(6, 1.5), fz, 0.1);
@@ -65,7 +95,7 @@ test("chooseAngle picks the fastest descent, keeps the shallower on a tie", () =
 
 test("pitch cap, min ramp chip and evacuation flags", () => {
   near(R.maxPitch(6.35), 3.175, 1e-9, "half the diameter");
-  near(R.minRampChip(0.0508), 0.0406, 1e-4, "80 % of the max chip");
+  near(R.minRampChip(0.0508), 0.0254, 1e-4, "half the max chip");
   assert.equal(R.minRampChip(0.0508, 0.03), 0.03);                    // the user's own value wins
   assert.deepEqual(R.evacuationRisk(9.9, 15, 6.35), ["deep"]);        // the recess ramp that welded
   assert.deepEqual(R.evacuationRisk(5.5, 6, 6.35), ["centre"]);
@@ -73,20 +103,19 @@ test("pitch cap, min ramp chip and evacuation flags", () => {
 });
 
 // The 100 W motor mount, OP1-4 Recess rough: 1/4" 3-flute, 6061, Ø15 helix, 24,000 rpm.
-// It was programmed at 2° and 1537 mm/min (0.030 mm at the wall) and welded chips on the first ramp.
-test("motor mount recess ramp: chip at the wall stays above the minimum, angle comes from the limits", () => {
+// It was programmed at 2° and 1537 mm/min (a 0.021 mm chip) and welded chips on the first ramp.
+test("motor mount recess ramp: chip stays above the minimum, angle comes from the limits", () => {
   const t = { D: 6.35, z: 3, helix: 45, kc1: 295, mc: 0.25 };
   const hexMax = 0.008 * 6.35, chipMin = R.minRampChip(hexMax);
   const L = { Fmax: 100, slopeMax: 2.5, nmax: 24000, Pmax: 1.5, eta: 0.6, Tmax: 0.5, hexMax,
     hmMin: chipMin * C.hmPerFz(6.35, 6.35) };
-  const k = R.helixK(15, 6.35);
-  near(R.edgeFz(1537, 24000, 3, k), 0.0304, 2e-4, "the welded ramp's chip");
-  assert.ok(R.edgeFz(1537, 24000, 3, k) < chipMin, "the old ramp is under the min ramp chip");
+  near(R.rampFz(1537, 24000, 3), 0.0213, 2e-4, "the welded ramp's chip");
+  assert.ok(R.rampFz(1537, 24000, 3) < chipMin, "the old ramp is under the min ramp chip");
   const evalAt = a => {
     const ap = R.pitch(15, a);
     if (ap > R.maxPitch(6.35)) return null;
     const r = C.optimize(t, L, { aeLock: 6.35, apLock: ap });
-    return r.ok ? { vf: Math.min(r.best.vf * k, 5053), fz: r.best.fz } : null;
+    return r.ok ? { vf: R.capRampFeed(r.best.vf, 5053, chipMin, 24000, 3), fz: r.best.fz } : null;
   };
   const best = R.chooseAngle(2, "", evalAt);                           // blank max: up to 3°
   assert.equal(best.angle, 3);
