@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**Helix if unknown is 45° (was 35°).** Aluminium-specific 2- and 3-flute endmills are mostly 45°. It only applies to tools with no helix angle in Fusion and no value typed on the card, and a saved limits profile keeps its own value. The guess moves the force peak and slope either way, so enter the real helix per tool.
+
 Lessons from a 1/4" 3-flute ramp that welded aluminium on its first helix (2°, 0.030 mm chip at the wall, 9.9 mm deep).
 
 **The optimizer picks the ramp angle.** Angles from 0.5° up to *Max ramp angle* are tried and the one that descends fastest inside your force, slope, power, torque and chip limits wins. A steeper ramp now comes down to the max; before, the angle could only go up, so a tool default of 2° went through untouched. Blank *Max ramp angle* now means 3°, a typical tool-maker figure: the end teeth only clear the floor up to their end clearance angle, which no force model sees.
