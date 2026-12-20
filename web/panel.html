@@ -598,7 +598,10 @@ function rampCut(p, L, best){
   if(type && !/heli/.test(type)) return { skip: `the ramp type is “${p.ramp.type}”; only helical ramps are modelled` };
   const t = toolOf(p, L), gm = rampGeom(p), dias = RampPlan.diameters(gm.dia, gm.minDia);
   const Lo = Object.assign({}, effLimits(p, L), { nmax: best.n });
-  const chipMin = RampPlan.minRampChip(Lo.hexMax, L.rampChipMin);
+  let chipMin = RampPlan.minRampChip(Lo.hexMax, L.rampChipMin), runoutTight = false;
+  /* Runout wider than the chip window: keep the thick tooth at the max chip and let the thin tooth
+     fall under the min ramp chip, since leaving a slow ramp in place is worse. */
+  if(Lo.tir > 0 && Lo.hexMax - 2 * Lo.tir < chipMin && Lo.hexMax - 2 * Lo.tir > 0){ chipMin = Lo.hexMax - 2 * Lo.tir; runoutTight = true; }
   /* The ramp is a full-width slot: average chip = 2/π of the thickest chip (the feed per tooth). */
   Lo.hmMin = Math.max(Lo.hmMinBase || 0, (chipMin || 0) * CutOpt.hmPerFz(t.D, t.D));
   /* With runout one tooth cuts that much less, so the feed has to clear the min ramp chip by it. */
@@ -614,7 +617,7 @@ function rampCut(p, L, best){
   });
   if(!pick) return { skip: skip || "the ramp couldn’t be optimized" };
   const r = pick.result.raw, capped = pick.vf < r.vf - 1e-9, lifted = capped && pick.vf > best.vf + 1e-9;
-  return { vf: pick.vf, n: best.n, edge: r.edge, pitch: r.pitch, gm, dia: r.dia, angle: pick.angle, chipMin,
+  return { vf: pick.vf, n: best.n, edge: r.edge, pitch: r.pitch, gm, dia: r.dia, angle: pick.angle, chipMin, runoutTight,
     chip: RampPlan.rampFz(pick.vf, best.n, t.z),
     angleChanged: Math.abs(pick.angle - gm.angle) > 1e-6, descent: pick.descent,
     bindLabel: lifted ? "the min ramp chip (above the cutting feed)" : capped ? "the cutting feed" : r.accel ? "max acceleration round the helix" : limitName(r.edge.bind, Lo) };
@@ -877,6 +880,7 @@ function renderOne(){
       v += ` Helix ramp: ${g(rp.angle,2)}° on Ø ${g(rp.dia,3)} mm descends ${g(rp.pitch,2)} mm a turn, fed as a slot that deep; limited by <b>${esc(rp.bindLabel)}</b>.`;
       if(rp.angleChanged) v += ` Ramp angle ${g(rp.gm.angle,2)}° → <b>${g(rp.angle,2)}°</b> (${rp.angle < rp.gm.angle ? "inside your Max ramp angle and limits" : "the fastest descent inside your limits"}).`;
       v += ` Ramp chip ${g(rp.chip,2)} mm (min ${g(rp.chipMin,2)}).`;
+      if(rp.runoutTight) v += ` With your runout the thinnest tooth falls under the min ramp chip; less runout is the only fix.`;
       const ev = RampPlan.evacuationRisk(currentGeom(p).ap, rp.gm.minDia || rp.gm.dia, p.tool.D);
       if(ev && ev.includes("deep")) v += ` <b>Chip evacuation:</b> each ramp goes ${g(currentGeom(p).ap,2)} mm down a closed helix, deeper than the tool is wide. Chips trapped there get recut and weld aluminium: blow air or MQL down the hole, use a larger helix, or predrill.`;
       if(ev && ev.includes("centre")) v += ` <b>Centre cutting:</b> the Ø ${g(rp.gm.minDia || rp.gm.dia,3)} mm helix is narrower than the tool, so the tool’s centre cuts at almost no surface speed, where aluminium welds first. Raise <i>Minimum ramp diameter</i> above ${g(p.tool.D,3)} mm.`;
