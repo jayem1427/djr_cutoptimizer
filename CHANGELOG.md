@@ -1,8 +1,12 @@
 # Changelog
 
-## Unreleased
+## v0.8.0 — 2026-12-20
 
-Clearer panel. Presentation, wording and docs only: the model and the Python side are unchanged. Checked in headless Chrome with real operation payloads, not in Fusion.
+Thicker chips and a clearer panel. **Results change:** roughing floors, no chip-thinning credit on pockets and contours, the corrected ramp chip, the ramp angle picked from your limits, and helix 45° when unknown. Three new optional machine limits (runout, stiffness, acceleration), a report of what Apply wrote, a checked Revert, and a verdict that reads as a headline. Apply on a roughing operation is the only part checked in Fusion; the rest is covered by the fake-Fusion tests and the panel in headless Chrome.
+
+### Clearer panel
+
+Presentation, wording and docs only: this part changes no results. Checked in headless Chrome with real operation payloads, not in Fusion.
 
 **The verdict is a headline and short lines.** The paragraph of up to 15 sentences under Results is now one headline, what limits the cut and the gain ("Limited by cutting force. 2.1× faster"), then short lines in three groups: *Act on this* (the current cut is over a limit, a thin or rubbing ramp, chip evacuation, centre cutting, runout, a flute count that disagrees), *Ramp* (angle, helix, chip, descent) and *Assumed* (helix, stickout, ramp angle or diameter, a material not saved yet). An empty group is not shown. The centre-cutting line says that Apply's confirm offers to widen the helix, when it does.
 
@@ -22,6 +26,8 @@ Clearer panel. Presentation, wording and docs only: the model and the Python sid
 
 **Fixed: the bulk table's Best column** used a colour that was never defined. It is bold, like the optimized column for one operation.
 
+### Five model guards
+
 Five guards against thin chips and optimistic limits. Blank fields keep the old behaviour, except the roughing floors, which are on by default.
 
 **Roughing floors (changes results).** A rough pass no longer gets a stepover under 5 % of the tool diameter or a chip under 40 % of *Max chip*. Before, a force-limited rough cut slid down to a 2 % stepover: a 3/8" adaptive at full flute depth came back with a 0.19 mm stepover and a chip at 19 % of the chart value. Now the optimizer takes depth off instead. If the stepdown is kept and no cut holds both floors, the result says so and names the stepdown that works (9.92 mm for that 3/8" tool at 30 N). Two new fields under *More limits*, *Min rough stepover* and *Min rough chip*, change the floors; 0 turns one off. Finish passes are not affected. A kept stepover is left as it is.
@@ -32,9 +38,13 @@ Five guards against thin chips and optimistic limits. Blank fields keep the old 
 
 **Machine stiffness.** New optional limit, in N/µm. Deflection was the carbide tool alone; with a stiffness set it is tool deflection + force ÷ stiffness, in the deflection shown and in the deflection limits. Blank = tool only.
 
+**Runout wider than the ramp chip window.** When 2 × runout is more than the gap between *Max chip* and *Min ramp chip*, no ramp feed can satisfy both teeth. The ramp is no longer skipped: the thick tooth is held at the max chip, and the verdict says the thin tooth falls under the min ramp chip and that less runout is the only fix.
+
 **Max acceleration.** New optional limit, in mm/s². Going round a helix of centre diameter Dh at feed v takes v² ÷ (Dh/2) of acceleration, so the ramp feed is capped at √(a·Dh/2). A helix so tight that the capped feed thins the chip under *Min ramp chip* is infeasible at that angle and diameter, and the reason names the acceleration limit. Blank = no cap.
 
-Apply and Revert. None of this has run in Fusion yet; it is covered by the fake-Fusion tests and a headless run of the panel.
+### Apply and Revert
+
+None of these changes has run in Fusion yet; they are covered by the fake-Fusion tests and a headless run of the panel.
 
 **Apply shows what it wrote.** After Apply a box above the footer lists, per operation, every parameter written as old value → new value. The old value is the expression Fusion held just before the write; when that was in other units or a formula, its value in mm, mm/min or rpm is added.
 
@@ -54,9 +64,9 @@ Apply and Revert. None of this has run in Fusion yet; it is covered by the fake-
 
 **Fixed: a width or depth typed under Current was sent to Fusion** even when the operation has no stepover or stepdown parameter to hold it, so Apply refused the whole operation.
 
-**Fixed: the ramp chip was overstated.** The ramp model multiplied the feed by (Ø helix + D) ÷ Ø helix, the feed-at-the-wall correction. That converts a feed stated at the contour; it doesn't change the chip. A helical ramp cuts full width from solid, and between two teeth the whole tool moves by the centre feed per tooth, so that is the thickest chip at any helix diameter (a tooth-path simulation in the tests checks it). Ramp feeds were 1.4 to 2.6 times too slow and the reported "chip at the wall" too big by the same factor, so *Min ramp chip* passed ramps thinner than it claimed. Ramp feeds now come out faster, and the chip shown is the real one.
+### Ramp angle, ramp chip and helix
 
-**Min ramp chip defaults to half the max chip (was 80 %)**, now that it measures the real chip (0.025 mm for a 1/4" tool in wrought aluminium).
+**Fixed: the ramp chip was overstated.** The ramp model multiplied the feed by (Ø helix + D) ÷ Ø helix, the feed-at-the-wall correction. That converts a feed stated at the contour; it doesn't change the chip. A helical ramp cuts full width from solid, and between two teeth the whole tool moves by the centre feed per tooth, so that is the thickest chip at any helix diameter (a tooth-path simulation in the tests checks it). Ramp feeds were 1.4 to 2.6 times too slow and the reported "chip at the wall" too big by the same factor, so *Min ramp chip* passed ramps thinner than it claimed. Ramp feeds now come out faster, and the chip shown is the real one.
 
 **The cutting-feed cap can't thin the ramp chip.** The ramp feed is held to the cutting feed, except where that would put the chip under *Min ramp chip*; then the feed that just makes the minimum is used.
 
@@ -68,7 +78,7 @@ Lessons from a 1/4" 3-flute ramp that welded aluminium on its first helix (2°, 
 
 **One helix lap cuts at most half the tool diameter deep.** Steeper angles that would cut deeper are infeasible, so chips have less to climb out of.
 
-**Min ramp chip.** New limit under *More limits*: the thinnest chip a helical ramp may take at the wall. Blank = 80 % of the material's max chip (0.041 mm for a 1/4" tool in wrought aluminium). The ramp feed is optimized to stay above it, and a current ramp under it is flagged: thin chips rub, heat the aluminium and weld it to the flutes.
+**Min ramp chip.** New limit under *More limits*: the thinnest chip (feed per tooth) a helical ramp may take. Blank = half the material's max chip (0.025 mm for a 1/4" tool in wrought aluminium). The ramp feed is optimized to stay above it, and a current ramp under it is flagged: thin chips rub, heat the aluminium and weld it to the flutes.
 
 **Chip evacuation and centre-cutting warnings.** The verdict warns when one ramp goes deeper than the tool is wide (blow air or MQL down the hole, use a larger helix, or predrill), and when the helix is narrower than the tool, so its centre cuts at almost no surface speed. The depth comes from the operation's stepdown; a single-depth 2D adaptive doesn't carry one, so enter it.
 

@@ -6,7 +6,7 @@ Click an operation in the Manufacture browser, and a compact panel shows the cur
 
 **No Fusion?** The same model runs in your browser as a standalone calculator: **[jayem1427.github.io/cutcalculator](https://jayem1427.github.io/cutcalculator/)**. Enter a tool and a cut, set your limits, and press Optimize.
 
-> **Status: v0.7. Apply works in Fusion on a roughing operation** (checked on Windows). Finish passes, Revert and the other operation types are tested against a fake Fusion API only, and some CAM parameter names aren't verified on real operations yet. Apply reads every value back and puts an operation back if anything doesn't match, and **Revert** undoes the last Apply. Try it on a copy of a document first. See [Status](#status).
+> **Status: v0.8. Apply works in Fusion on a roughing operation** (checked on Windows). Finish passes, Revert and the other operation types are tested against a fake Fusion API only, and some CAM parameter names aren't verified on real operations yet. Apply reads every value back and puts an operation back if anything doesn't match, and **Revert** undoes the last Apply. Try it on a copy of a document first. See [Status](#status).
 
 | One operation | All selected |
 |---|---|
@@ -116,7 +116,7 @@ The **Limits** section starts with **Profile** and **Material**, then the two li
 | Max feed | none | **Set this** to what your machine can really do. With thin stepovers the model allows very high feeds, and the panel warns you when that happens. |
 | Max acceleration | none | X/Y acceleration limit, in mm/s². A helical ramp of centre diameter D<sub>h</sub> is fed no faster than √(a·D<sub>h</sub>/2), and a helix too tight to keep *Min ramp chip* at that feed is skipped. Blank = no cap. |
 | Machine stiffness | none | Stiffness of the machine at the tool, in N/µm. Deflection becomes tool deflection + force ÷ stiffness. Blank = the tool only. |
-| Tool runout (TIR) | none | Runout of the tool in the collet, in mm. One tooth cuts that much more per tooth and one that much less, so the max chip must hold at f<sub>z</sub> + TIR and the min chip at f<sub>z</sub> − TIR. Blank = ignored. |
+| Tool runout (TIR) | none | Runout of the tool in the collet, in mm. One tooth cuts that much more per tooth and one that much less, so the max chip must hold at f<sub>z</sub> + TIR and the min chip at f<sub>z</sub> − TIR. When 2 × TIR is wider than the gap between max chip and min ramp chip, the ramp keeps the thick tooth at the max chip and says the thin one falls under the min ramp chip. Blank = ignored. |
 | Feed actually reached | none | Share of the programmed feed your machine really reaches on adaptive paths (acceleration and jerk slow every arc). The min chip must hold at that feed, so the cut doesn't rub where the machine slows down. Blank = full feed. |
 
 **More limits: Cut**
