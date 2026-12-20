@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+**Fixed: the ramp chip was overstated.** The ramp model multiplied the feed by (Ø helix + D) ÷ Ø helix, the feed-at-the-wall correction. That converts a feed stated at the contour; it doesn't change the chip. A helical ramp cuts full width from solid, and between two teeth the whole tool moves by the centre feed per tooth, so that is the thickest chip at any helix diameter (a tooth-path simulation in the tests checks it). Ramp feeds were 1.4 to 2.6 times too slow and the reported "chip at the wall" too big by the same factor, so *Min ramp chip* passed ramps thinner than it claimed. Ramp feeds now come out faster, and the chip shown is the real one.
+
+**Min ramp chip defaults to half the max chip (was 80 %)**, now that it measures the real chip (0.025 mm for a 1/4" tool in wrought aluminium).
+
+**The cutting-feed cap can't thin the ramp chip.** The ramp feed is held to the cutting feed, except where that would put the chip under *Min ramp chip*; then the feed that just makes the minimum is used.
+
 **Helix if unknown is 45° (was 35°).** Aluminium-specific 2- and 3-flute endmills are mostly 45°. It only applies to tools with no helix angle in Fusion and no value typed on the card, and a saved limits profile keeps its own value. The guess moves the force peak and slope either way, so enter the real helix per tool.
 
 Lessons from a 1/4" 3-flute ramp that welded aluminium on its first helix (2°, 0.030 mm chip at the wall, 9.9 mm deep).

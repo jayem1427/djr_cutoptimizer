@@ -3,10 +3,10 @@
  * Owned by this repo (not synced from cutcalculator). A classic script like optimizer.js:
  * in the palette it defines window.RampPlan; in Node, require() it.
  *
- * Geometry: the tool centre follows a helix of diameter dia. The hole it cuts is dia + D, so
- * the cutting edge on the wall travels (dia + D) / dia times faster than the programmed
- * (centre) feed. On a small helix that multiplier is large, so a slow-looking ramp feed can
- * still overload the edge, and a fast-looking one can still rub.
+ * Geometry: the tool centre follows a helix of diameter dia and cuts full width from solid.
+ * Between two teeth the whole tool moves by the centre feed per tooth, so that is the thickest
+ * chip, whatever the helix diameter. The feed-at-the-wall correction, (dia + D) / dia, converts
+ * a feed stated at the contour; it does not change the chip, and isn't used here.
  *
  * Units: mm, mm/min, degrees, rpm.
  */
@@ -29,14 +29,11 @@
   /* Deepest slot one lap of the helix may cut, as a share of the tool diameter: the chips of a
      full-width slot have to climb out of a closed hole. */
   const PITCH_MAX_D = 0.5;
-  /* Thinnest chip a ramp may take at the wall, as a share of the material's max chip: thinner,
+  /* Thinnest chip a ramp may take, as a share of the material's max chip: thinner,
      the edge rubs, heats the aluminium and welds it to the flutes. */
-  const RAMP_CHIP_FRAC = 0.8;
+  const RAMP_CHIP_FRAC = 0.5;
 
   const pos = v => typeof v === "number" && isFinite(v) && v > 0;
-
-  /* Centre feed ÷ edge feed on a helix of centre diameter dia with a tool of diameter D. */
-  function helixK(dia, D) { return pos(dia) && pos(D) ? dia / (dia + D) : NaN; }
 
   /* Depth one turn of the helix descends: the slot the tool cuts on each lap. */
   function pitch(dia, angle) { return Math.PI * dia * Math.tan(angle * RAD); }
@@ -46,7 +43,7 @@
 
   /* The helix diameters to check. Fusion uses helicalRampDiameter when there's room and
      shrinks the helix down to minimumRampDiameter when there isn't, so both are checked and
-     the slower answer wins: the small helix has the biggest wall multiplier. */
+     the slower answer wins: the wider helix cuts a deeper slot per lap. */
   function diameters(dia, minDia) {
     const out = [];
     if (pos(dia)) out.push(dia);
@@ -72,7 +69,7 @@
   /* Deepest slot one helix lap may cut for a tool of diameter D. */
   function maxPitch(D) { return pos(D) ? PITCH_MAX_D * D : NaN; }
 
-  /* Thinnest chip (hex, mm) the ramp may take at the wall: the user's own minimum when set,
+  /* Thinnest chip (hex, mm) the ramp may take: the user's own minimum when set,
      else RAMP_CHIP_FRAC of the max chip. */
   function minRampChip(hexMax, userMin) {
     if (pos(userMin)) return userMin;
@@ -112,13 +109,23 @@
     return pos(pct) && pct < 100 ? hmMin * 100 / pct : hmMin;
   }
 
-  /* Edge feed per tooth of the current ramp: centre feed vf at rpm n, z flutes, helix k. */
-  function edgeFz(vf, n, z, k) { return pos(vf) && pos(n) && pos(z) && pos(k) ? vf / k / (n * z) : NaN; }
+  /* The ramp's thickest chip: its feed per tooth, from the programmed (centre) feed vf at rpm n, z flutes. */
+  function rampFz(vf, n, z) { return pos(vf) && pos(n) && pos(z) ? vf / (n * z) : NaN; }
+
+  /* The ramp feed to write. vf = the fastest feed inside the limits (its chip is already at or above
+     chipMin). It is held to the cutting feed, except where that would thin the chip under chipMin:
+     then the feed that just makes chipMin is used. */
+  function capRampFeed(vf, cutVf, chipMin, n, z) {
+    if (!pos(vf)) return NaN;
+    if (!pos(cutVf) || vf <= cutVf) return vf;
+    const floor = pos(chipMin) && pos(n) && pos(z) ? chipMin * n * z : 0;
+    return Math.min(vf, Math.max(cutVf, floor));
+  }
 
   /* Minutes to ramp down depth mm at a given descent rate. */
   function rampMinutes(depth, descentRate) { return pos(depth) && pos(descentRate) ? depth / descentRate : NaN; }
 
   return { ANGLE_STEP, ANGLE_MAX, ANGLE_MIN, ANGLE_CEIL_DEFAULT, PITCH_MAX_D, RAMP_CHIP_FRAC,
-    maxPitch, minRampChip, evacuationRisk, helixK, pitch, descent, diameters, anglesToTry, chooseAngle,
-    minChipAtFullFeed, edgeFz, rampMinutes };
+    maxPitch, minRampChip, evacuationRisk, pitch, descent, diameters, anglesToTry, chooseAngle,
+    minChipAtFullFeed, rampFz, capRampFeed, rampMinutes };
 });
