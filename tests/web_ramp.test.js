@@ -132,3 +132,22 @@ test("feed reached raises the min chip at the programmed feed", () => {
   assert.equal(R.minChipAtFullFeed(0.005, 150), 0.005);
   assert.equal(R.minChipAtFullFeed(undefined, 50), undefined);
 });
+
+test("machineCompliance: N/µm to mm of give per N, blank = rigid", () => {
+  // 5 N/µm: 30 N moves the tool 6 µm
+  near(30 * R.machineCompliance(5), 0.006, 1e-12, "30 N at 5 N/µm");
+  assert.equal(R.machineCompliance(undefined), 0);
+  assert.equal(R.machineCompliance(0), 0);
+});
+
+test("accelFeedCap: centripetal acceleration v²/(Dh/2) caps the helix feed", () => {
+  // 12 mm helix, 300 mm/s²: v = sqrt(300·6) = 42.43 mm/s = 2546 mm/min
+  near(R.accelFeedCap(300, 12), 2545.58, 0.01, "cap");
+  const v = R.accelFeedCap(300, 12) / 60;
+  near(v * v / 6, 300, 1e-9, "acceleration back from the feed");
+  near(R.accelFeedCap(300, 8) / R.accelFeedCap(300, 12), Math.sqrt(8 / 12), 1e-12, "smaller helix, lower cap");
+  assert.equal(R.accelFeedCap(undefined, 12), Infinity);
+  assert.equal(R.accelFeedCap(0, 12), Infinity);
+  // 60 mm/s² on that helix: 1138 mm/min, 0.016 mm a tooth at 24,000 rpm with 3 flutes: under a 0.025 mm min ramp chip
+  assert.ok(R.rampFz(R.accelFeedCap(60, 12), 24000, 3) < 0.025);
+});

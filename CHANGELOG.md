@@ -2,6 +2,58 @@
 
 ## Unreleased
 
+Clearer panel. Presentation, wording and docs only: the model and the Python side are unchanged. Checked in headless Chrome with real operation payloads, not in Fusion.
+
+**The verdict is a headline and short lines.** The paragraph of up to 15 sentences under Results is now one headline, what limits the cut and the gain ("Limited by cutting force. 2.1× faster"), then short lines in three groups: *Act on this* (the current cut is over a limit, a thin or rubbing ramp, chip evacuation, centre cutting, runout, a flute count that disagrees), *Ramp* (angle, helix, chip, descent) and *Assumed* (helix, stickout, ramp angle or diameter, a material not saved yet). An empty group is not shown. The centre-cutting line says that Apply's confirm offers to widen the helix, when it does.
+
+**The gain is large, above the table.** ×2.10 with "faster than now" and the removal rate now → best. It is amber when the result is slower. The removal-rate row is highlighted, and short bars beside peak force, force slope and deflection show how much of each limit the optimized cut uses. The gain and the bars were computed before but hidden.
+
+**"No result" says what to change.** One operation now gets the short reason the bulk table had, plus what to change: the stepdown that works ("A stepdown of 6.60 mm or less works"), which limit to raise, or which *Keep* box to untick. The model's full sentence stays underneath as the detail. In bulk, a row with no result names the stepdown that works and opens on a click.
+
+**A result on a roughing floor is flagged.** When the stepover sits on *Min rough stepover* or the chip on *Min rough chip*, the verdict says so and suggests unticking *Keep stepdown*; with no *Max feed* set it also asks for one. This replaces the old "2% floor" hint, which could no longer fire.
+
+**More limits is grouped.** Machine, Cut, Ramp and Finish, in that order. *Profile* moved to the top of Limits, above *Material*. *Max chip* and *Min chip* moved into Cut.
+
+**Every limit has a tooltip, and some have plainer names.** *Max force slope* is *Force rise per degree (chatter)*, *Feed reached* is *Feed actually reached*, *Max spindle* is *Max spindle speed*, *Efficiency* is *Spindle efficiency*, *Limit power* is *Limit spindle power*, *Max deflection* is *Max tool deflection*, *Min/Max surface speed* is *Min/Max cutting speed*, *Max chip* and *Min chip* are *Max chip thickness* and *Min chip thickness*, *Helix if unknown* is *Helix angle if unknown*, *Runout (TIR)* is *Tool runout (TIR)*. Saved limit profiles are not affected: the stored names are the same.
+
+**The footer says why Apply is grey.** The reason was only in the button's tooltip. It now shows in the footer line: "Apply is off: Fusion already holds these values. Change a limit, the pass or the selection."
+
+**Successes no longer look like warnings.** "Saved limits" and "Material saved" used the amber box with a warning icon. They now show in the footer in green, like Apply and Revert. The amber box is for problems; notes such as "Showing the first N operations" are neutral. A success message is cleared when you select another operation.
+
+**Fixed: the bulk table's Best column** used a colour that was never defined. It is bold, like the optimized column for one operation.
+
+Five guards against thin chips and optimistic limits. Blank fields keep the old behaviour, except the roughing floors, which are on by default.
+
+**Roughing floors (changes results).** A rough pass no longer gets a stepover under 5 % of the tool diameter or a chip under 40 % of *Max chip*. Before, a force-limited rough cut slid down to a 2 % stepover: a 3/8" adaptive at full flute depth came back with a 0.19 mm stepover and a chip at 19 % of the chart value. Now the optimizer takes depth off instead. If the stepdown is kept and no cut holds both floors, the result says so and names the stepdown that works (9.92 mm for that 3/8" tool at 30 N). Two new fields under *More limits*, *Min rough stepover* and *Min rough chip*, change the floors; 0 turns one off. Finish passes are not affected. A kept stepover is left as it is.
+
+**No chip-thinning credit on pockets and contours (changes results).** The feed per tooth used to go up to max chip ÷ sin φ on every path. That is right for an adaptive, which holds its engagement, and wrong for a 2D pocket or contour, whose corners and first pass cut much wider than the stepover. On those the feed per tooth now stops at *Max chip*. A pocket also has to hold the force limit at full width (stepover = tool diameter) at the chosen depth, so pockets come out shallower; the limit then reads *cutting force at full width*.
+
+**Runout (TIR).** New optional limit, in mm. With runout one tooth takes that much more per tooth and one that much less, so the max chip is checked at feed per tooth + runout and the min chip (and the min ramp chip) at feed per tooth − runout. Blank = ignored.
+
+**Machine stiffness.** New optional limit, in N/µm. Deflection was the carbide tool alone; with a stiffness set it is tool deflection + force ÷ stiffness, in the deflection shown and in the deflection limits. Blank = tool only.
+
+**Max acceleration.** New optional limit, in mm/s². Going round a helix of centre diameter Dh at feed v takes v² ÷ (Dh/2) of acceleration, so the ramp feed is capped at √(a·Dh/2). A helix so tight that the capped feed thins the chip under *Min ramp chip* is infeasible at that angle and diameter, and the reason names the acceleration limit. Blank = no cap.
+
+Apply and Revert. None of this has run in Fusion yet; it is covered by the fake-Fusion tests and a headless run of the panel.
+
+**Apply shows what it wrote.** After Apply a box above the footer lists, per operation, every parameter written as old value → new value. The old value is the expression Fusion held just before the write; when that was in other units or a formula, its value in mm, mm/min or rpm is added.
+
+**Copy report.** The box has a *Copy report* button: a plain-text table of operation, tool, parameter, old -> new and the binding limit. If the palette refuses the clipboard, the text is shown selected so it can be copied by hand.
+
+**The confirm step says what it will overwrite.** When a finish pass would change stock to leave that differs from the finishing rule, or is negative, the confirm names the current and the new values per operation and offers *Keep stock to leave*, which writes feeds and speeds only. A parameter driven by a formula or another parameter is named too ("Ramp feed is linked to tool_feedPlunge and will become a fixed number"). A confirm with something to say no longer times out after 4 s; it stays until Confirm or Cancel.
+
+**Two operations with the same name in one setup both show.** Operations were keyed by setup and name, so a second "Finish" was dropped and Apply could reach the wrong one. They are now keyed by setup, name and Fusion's operation id (their position among the same-named operations when Fusion gives no id). An id that could mean two operations finds neither. Pass and geometry overrides saved under the old key move to the new one the first time the operation is read.
+
+**Revert is checked.** Every parameter is read back after it is restored. One that Fusion refused, or that reads back differently, is named with what it holds now, and Revert no longer reports success for it. A failed Apply that could not be put back completely says so too. Revert is refused in any document but the one the Apply was made in, and stays available for when you switch back.
+
+**Single-depth operations.** A 2D adaptive or pocket with Multiple Depths off has no stepdown to read. The payload marks it single depth and the panel says "Single-depth operation: enter the cut depth under Current" in place of "No result: Stepdown unknown". The depth you enter is saved per operation with the other overrides, is always kept, and is never written to Fusion. The depth is not derived from the top and bottom heights.
+
+**Widen the ramp helix (opt-in).** When an operation's minimum ramp diameter is under the tool diameter, the confirm offers "Also widen the ramp helix to Ø 2×D (minimum Ø 1.25×D)", unticked. Ticked, Apply writes `helicalRampDiameter` (left alone when already that wide) and `minimumRampDiameter`, with a ramp feed recalculated for the wider helix, and lists them with the other parameters. Apply stays available on such an operation even when its feeds are already in Fusion.
+
+**Flute count warning.** When a tool description states a flute count ("3 FLUTE", "3-FLUTE", "3FL") that differs from the count in the tool library, the card and the bulk row show a warning and the confirm repeats it. The library count is still the one used; type the real count on the card to override it.
+
+**Fixed: a width or depth typed under Current was sent to Fusion** even when the operation has no stepover or stepdown parameter to hold it, so Apply refused the whole operation.
+
 **Fixed: the ramp chip was overstated.** The ramp model multiplied the feed by (Ø helix + D) ÷ Ø helix, the feed-at-the-wall correction. That converts a feed stated at the contour; it doesn't change the chip. A helical ramp cuts full width from solid, and between two teeth the whole tool moves by the centre feed per tooth, so that is the thickest chip at any helix diameter (a tooth-path simulation in the tests checks it). Ramp feeds were 1.4 to 2.6 times too slow and the reported "chip at the wall" too big by the same factor, so *Min ramp chip* passed ramps thinner than it claimed. Ramp feeds now come out faster, and the chip shown is the real one.
 
 **Min ramp chip defaults to half the max chip (was 80 %)**, now that it measures the real chip (0.025 mm for a 1/4" tool in wrought aluminium).

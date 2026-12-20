@@ -145,3 +145,62 @@ test("slope limit isn't beaten by sitting exactly on a flute pitch", () => {
     assert.ok(s.maxSlope <= 2.5 * 1.02, `slope ${s.maxSlope} at ap ${ap}`);
   }
 });
+
+/* ---------- guards: rough floors, no thinning credit, runout ---------- */
+
+const L38 = { nmax: 24000, Fmax: 30, slopeMax: 2.5, hexMax: 0.008 * 9.525, hmMin: 0.005 };
+
+test("rough floors: stepover ≥ 5% of D and chip ≥ 40% of max chip; depth gives way, not the chip", () => {
+  const opts = { aeMax: 0.4 * TOOL38.D };
+  const old = C.optimize(TOOL38, L38, opts);
+  assert.ok(old.ok && old.best.ae < 0.03 * TOOL38.D, `without the floors the stepover is ${old.best.ae}`);
+  const r = C.optimize(TOOL38, L38, { ...opts, rough: true });
+  assert.ok(r.ok, r.reason);
+  assert.ok(r.best.ae >= 0.05 * TOOL38.D * (1 - 1e-9), `ae ${r.best.ae}`);
+  assert.ok(r.best.hex >= 0.4 * L38.hexMax * (1 - 1e-6), `hex ${r.best.hex}`);
+  assert.ok(r.best.peak <= 30 * (1 + 1e-6));
+  // full flute depth can't hold both floors inside 30 N: refused, with the depth that works
+  const deep = C.optimize(TOOL38, L38, { ...opts, rough: true, apLock: 25.4 });
+  assert.equal(deep.ok, false);
+  assert.equal(deep.floor, "roughChip");
+  assert.match(deep.reason, /^No feasible cut: at a stepdown of 25\.4 mm the cutting force limit/);
+  assert.match(deep.reason, /stepdown of \d+\.\d+ mm or less works/);
+  // both floors can be switched off, which gives the old answer back
+  const off = C.optimize(TOOL38, L38, { ...opts, rough: true, roughAeFrac: 0, roughHexFrac: 0 });
+  near(off.best.Q, old.best.Q, 1e-9, "floors off");
+});
+
+test("pocket and contour get no chip-thinning credit; a pocket holds the force limit at full width", () => {
+  const lock = { aeLock: 0.5, apLock: 2 }, Lc = { nmax: 24000, hexMax: L38.hexMax };
+  const adaptive = C.optimize(TOOL38, Lc, { ...lock, kind: "adaptive" });
+  near(adaptive.best.hex, Lc.hexMax, 1e-6, "adaptive chip");
+  assert.ok(adaptive.best.fz > 2 * Lc.hexMax, `adaptive fz ${adaptive.best.fz} should be thinned`);
+  for (const kind of ["pocket", "contour"]) {
+    const r = C.optimize(TOOL38, Lc, { ...lock, kind });
+    near(r.best.fz, Lc.hexMax, 1e-6, `${kind} fz`);
+  }
+  const p = C.optimize(TOOL38, L38, { aeMax: 0.4 * TOOL38.D, kind: "pocket" });
+  assert.ok(p.ok, p.reason);
+  assert.equal(p.best.bind, "forceFull");
+  const full = C.describe(C.normTool(TOOL38), p.n, TOOL38.D, p.best.ap, p.best.fz, 0.05);
+  assert.ok(full.peak <= 30 * (1 + 1e-6), `full-width peak ${full.peak}`);
+  near(p.best.peakFull, full.peak, 1e-9, "peakFull");
+  const c = C.optimize(TOOL38, L38, { aeMax: 0.4 * TOOL38.D, kind: "contour" });
+  assert.ok(c.best.ap > 3 * p.best.ap, `a contour isn't held to full width: ap ${c.best.ap} vs ${p.best.ap}`);
+});
+
+test("runout: max chip holds at fz + TIR, min chip at fz − TIR", () => {
+  const slot = { aeLock: TOOL38.D, apLock: 1 }, Lr = { nmax: 24000, hexMax: 0.0762, hmMin: 0.02 };
+  near(C.optimize(TOOL38, Lr, slot).best.fz, 0.0762, 1e-6, "no runout");
+  const r = C.optimize(TOOL38, { ...Lr, tir: 0.02 }, slot);
+  near(r.best.fz + 0.02, 0.0762, 1e-6, "fz + TIR");
+  // hm = fz·2/π in a slot: the thin tooth needs (fz − TIR)·2/π ≥ hmMin, the thick one fz + TIR ≤ hexMax
+  const tight = C.optimize(TOOL38, { ...Lr, hmMin: 0.03, tir: 0.02 }, slot);
+  assert.equal(tight.ok, false);
+  assert.match(tight.reason, /0\.02 mm of runout/);
+  assert.ok(C.optimize(TOOL38, { ...Lr, hmMin: 0.03 }, slot).ok, "feasible without runout");
+  // checkLimits sees the thick tooth too
+  const b = C.optimize(TOOL38, Lr, slot).best;
+  assert.deepEqual(C.checkLimits(b, Lr, 24000), []);
+  assert.deepEqual(C.checkLimits(b, { ...Lr, tir: 0.01 }, 24000).map(x => x.limit), ["hexMax"]);
+});
