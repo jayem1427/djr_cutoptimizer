@@ -148,6 +148,17 @@ canvas{ display:block; width:100%; height:128px; }
 .foot{ display:flex; gap:8px; align-items:center; margin-top:auto; padding:10px 12px; border-top:1px solid var(--sec-line); background:var(--bg); }
 .foot .ver{ color:var(--muted); flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .foot .ver.on{ color:var(--good); }
+/* confirm before Apply, and the report after it */
+.applybox{ margin:8px 12px 0; padding:6px 8px; border:1px solid var(--field-line); border-radius:2px; color:var(--label); line-height:1.45; }
+.applybox b{ color:var(--ink); font-weight:600; }
+.applybox .opn{ color:var(--ink); font-weight:600; margin-top:4px; overflow-wrap:anywhere; }
+.applybox .opn span{ color:var(--muted); font-weight:400; }
+.applybox .ln{ padding-left:10px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.applybox .w{ color:var(--warn); }
+.applybox .chk{ white-space:normal; align-items:flex-start; padding-left:10px; color:var(--ink); }
+.applybox .chk input{ margin-top:3px; flex:none; }
+.applybox .acts{ display:flex; gap:8px; margin-top:6px; }
+.applybox textarea{ width:100%; height:96px; margin-top:6px; background:var(--field); color:var(--ink); border:1px solid var(--field-line); border-radius:2px; padding:4px; font:11px/1.3 ui-monospace, Consolas, monospace; white-space:pre; }
 .hidden{ display:none !important; }
 </style>
 </head>
@@ -279,6 +290,8 @@ canvas{ display:block; width:100%; height:128px; }
       </div>
     </details>
   </section>
+
+  <div class="applybox hidden" id="applybox" aria-live="polite"></div>
 
   <div class="foot">
     <span class="ver" id="ver" role="status"></span>
@@ -453,7 +466,7 @@ function saveWorking(){
 }
 
 /* ---------- operations ---------- */
-function opKey(p){ return p.id || `${p.setup}␟${p.operation}`; }
+function opKey(p){ return p.id || `${p.setup}␟${p.operation}␟@${ops.indexOf(p)}`; }
 function toolKey(p){ return `T${p.toolNumber ?? "?"}·${g(p.tool && p.tool.D, 4)}`; }
 function helixFor(p, L){
   const o = overrides[toolKey(p)];
@@ -620,7 +633,8 @@ function optimizeOp(p, L, bulk){
   if(p.op.aeMax > 0) aeCaps.push(p.op.aeMax);
   opts.aeMax = Math.min(...aeCaps);
   if(k.ae){ if(!(ae > 0)) return { ok:false, reason: fin ? "Finish stepover unknown. Enter it under Current (the stock left on the wall)." : "Stepover unknown. Enter it under Current, or untick Keep stepover." }; opts.aeLock = Math.min(ae, t.D); }
-  if(k.ap){ if(!(ap > 0)) return { ok:false, reason: fin ? "Finish stepdown unknown. Enter it under Current." : "Stepdown unknown. Enter it under Current, or untick Keep stepdown." }; opts.apLock = ap; }
+  /* A single-depth operation has no stepdown to optimize or write: its depth is always kept. */
+  if(k.ap || p.singleDepth){ if(!(ap > 0)) return { ok:false, plain: !!p.singleDepth, reason: p.singleDepth ? "Single-depth operation: enter the cut depth under Current." : fin ? "Finish stepdown unknown. Enter it under Current." : "Stepdown unknown. Enter it under Current, or untick Keep stepdown." }; opts.apLock = ap; }
   if(bulk){ opts.nAe = 20; opts.nAp = 20; }
   const Lo = effLimits(p, L);
   try{
@@ -666,6 +680,7 @@ function loadOps(r, keepPlace){
   }
   const prevKey = keepPlace && ops[idx] ? opKey(ops[idx]) : null;
   ops = r.ops || []; results = {}; materialChoice = null;
+  disarm(); adoptLegacyKeys();
   const j = prevKey ? ops.findIndex(p => opKey(p) === prevKey) : -1;
   idx = j >= 0 ? j : Math.max(0, ops.findIndex(p => p.ok));
   setMsg(r.note || "");
@@ -679,6 +694,22 @@ function loadOps(r, keepPlace){
   applyKeepDefaults();
   renderCard();
   schedule();
+}
+
+/* Operation ids used to be setup + name. Move a pass or geometry override stored under that key
+   to the operation's id, when only one operation here answers to the name. */
+function adoptLegacyKeys(){
+  let moved = false;
+  ops.forEach(p => {
+    const old = `${p.setup}␟${p.operation}`, k = opKey(p);
+    if(k === old || ops.filter(q => q.setup === p.setup && q.operation === p.operation).length !== 1) return;
+    ["pass:", "geom:"].forEach(pre => {
+      if(overrides[pre + old] === undefined) return;
+      if(overrides[pre + k] === undefined) overrides[pre + k] = overrides[pre + old];
+      delete overrides[pre + old]; moved = true;
+    });
+  });
+  if(moved) saveWorking();
 }
 
 function syncMaterial(){
@@ -726,7 +757,9 @@ function renderCard(){
   $("opname").title = `${p.operation} — ${p.setup}`;
   if(!p.ok){ $("opmeta").innerHTML = `${esc(p.strategyLabel || p.strategy)} · Setup <b>${esc(p.setup)}</b> · <span class="assumed">${esc(p.reason)}</span>`; return; }
   const L = readLimits(), h = helixFor(p, L), so = stickoutFor(p), fl = flutesFor(p);
-  const flWarn = fl.src === "missing" ? ' <span class="warn">not in library: enter it</span>' : "";
+  const fm = fluteMismatch(p);
+  const flWarn = fl.src === "missing" ? ' <span class="warn">not in library: enter it</span>'
+    : fm ? ` <span class="warn" id="flchip" title="The tool library says ${fm.stored} flute${fm.stored === 1 ? "" : "s"}, the description says ${fm.described}. The library count is used. If it is wrong, type the real count here and fix the tool in the library.">⚠ description says ${fm.described}</span>` : "";
   $("opmeta").innerHTML =
     `<span>${esc(p.strategyLabel || p.strategy)}</span>` +
     `<span><b>Ø${g(p.tool.D,3)}</b> mm${p.tool.fluteLen ? ` · ${g(p.tool.fluteLen,3)} long` : ""}</span>` +
@@ -839,7 +872,7 @@ function renderOne(){
     if(stickoutFor(p).assumed && dl) v += " Stickout is assumed; check it for the deflection limit.";
     $("verdict").innerHTML = v;
   } else if(opt){
-    $("verdict").innerHTML = `<b>No result:</b> ${esc(opt.reason)}`;
+    $("verdict").innerHTML = opt.plain ? esc(opt.reason) : `<b>No result:</b> ${esc(opt.reason)}`;
   }
   drawCurve(cur, opt && opt.ok ? opt.best : null, L);
 }
@@ -864,7 +897,7 @@ function renderAll(){
     n++;
     tr.className = "okrow"; tr.title = "Open this operation";
     tr.innerHTML = tcell + ncell + pcell + `<td class="q">${cur ?g(cur.Q,3) : "–"}</td><td class="q" style="color:var(--dykem)">${g(opt.best.Q,3)}</td>` +
-      `<td><span class="gain${gain < 0.995 ? " down" : ""}">${isFinite(gain) ? "×" + f(gain,2) : ""}</span></td>${flutesInDoubt(p) ? `<td class="l" style="color:var(--warn)" title="No flute count in the tool library or its description. Open the operation and enter it; Apply skips it until then.">⚠ flutes</td>` : `<td class="l" style="color:var(--muted)" title="${esc(opt.best.bindLabel)}">${esc(SHORT_LIMIT[opt.best.bindLabel] || opt.best.bindLabel)}</td>`}`;
+      `<td><span class="gain${gain < 0.995 ? " down" : ""}">${isFinite(gain) ? "×" + f(gain,2) : ""}</span></td>${flutesInDoubt(p) ? `<td class="l" style="color:var(--warn)" title="No flute count in the tool library or its description. Open the operation and enter it; Apply skips it until then.">⚠ flutes</td>` : fluteMismatch(p) ? `<td class="l flchip" style="color:var(--warn)" title="The tool library says ${fluteMismatch(p).stored} flutes, the description says ${fluteMismatch(p).described}. The library count is used; open the operation to type the real one. Limited by ${esc(opt.best.bindLabel)}.">⚠ ${fluteMismatch(p).stored} or ${fluteMismatch(p).described} fl</td>` : `<td class="l" style="color:var(--muted)" title="${esc(opt.best.bindLabel)}">${esc(SHORT_LIMIT[opt.best.bindLabel] || opt.best.bindLabel)}</td>`}`;
     tr.addEventListener("click", e => { if(e.target.closest("select")) return; idx = i; setMode("one"); });
     tb.appendChild(tr);
   });
@@ -881,18 +914,57 @@ function render(){ moreSummary(); renderChipAuto(); if(mode === "one") renderOne
 /* ---------- apply ----------
    Writes rpm and feed (and, for rough passes, a stepover/stepdown that was optimized or typed
    in) to each op, plus stock to leave for finish passes, then regenerates. Two clicks: the
-   first arms the button for 4 s. Python checks every write and puts an op back on failure. */
+   first arms the button. With nothing to say it disarms after 4 s; otherwise a confirm box
+   lists what will be overwritten (stock to leave that differs, linked parameters) and the
+   options, and stays until Confirm or Cancel. Python checks every write and puts an op back
+   on failure. Afterwards the box lists every parameter written, old -> new. */
 let applyArm = 0, busy = false;
+let confirmOpts = { keep:{}, widen:false };   // the confirm box's choices: keep stock per op id, widen the helix
+let lastReport = null;                        // what the last Apply or Revert wrote, for the box and Copy report
+let boxHtml = null;
+function disarm(){ if(applyArm && applyArm !== true) clearTimeout(applyArm); applyArm = 0; confirmOpts = { keep:{}, widen:false }; }
 function flutesInDoubt(p){ return flutesFor(p).src === "missing"; }
+/* The tool's description states another flute count than the one in use ("3 FLUTE" on a tool stored with 1). */
+function fluteMismatch(p){ const m = p.fluteMismatch; return m && flutesFor(p).z !== m.described ? m : null; }
 function optimizedOps(){
   const todo = mode === "one" ? (ops[idx] ? [ops[idx]] : []) : readable();
   return todo.filter(p => { const R = p.ok && results[opKey(p)]; return R && R.opt && R.opt.ok && !flutesInDoubt(p); });
 }
+/* "Also widen the ramp helix": only for a roughing op whose minimum ramp diameter is under the
+   tool diameter. The helix goes to 2 × D (left alone when already that wide), the minimum to 1.25 × D. */
+function widenPlan(p){
+  if(!p.ok || isFinish(p) || p.kind === "slot" || !p.ramp || !p.rampDiaSrc || !p.rampDiaSrc.minDia) return null;
+  const type = String(p.ramp.type || "").toLowerCase(), D = p.tool.D, md = p.ramp.minDia;
+  if(type && !/heli/.test(type)) return null;
+  if(!(D > 0) || typeof md !== "number" || !(md >= 0 && md < D - 1e-6)) return null;
+  const wide = Math.round(2 * D * 1e3) / 1e3, dia = p.ramp.dia >= wide - 1e-6 ? null : wide;
+  if(dia !== null && !p.rampDiaSrc.dia) return null;
+  return { dia, minDia: Math.round(1.25 * D * 1e3) / 1e3 };
+}
+/* The ramp feed for the widened helix: a wider helix descends further per lap, so the feed
+   optimized for the narrow one doesn't carry over. */
+function widenedRamp(p, w){
+  const R = results[opKey(p)];
+  if(!R || !R.opt || !R.opt.ok) return { skip: "not optimized yet" };
+  const q = Object.assign({}, p, { ramp: Object.assign({}, p.ramp, { dia: w.dia || p.ramp.dia, minDia: w.minDia }) });
+  try{ return rampCut(q, readLimits(), R.opt.best) || { skip: "this operation has no ramp feed to set" }; }
+  catch(e){ return { skip: "the ramp couldn’t be recalculated" }; }
+}
+/* Stock to leave a finish pass would overwrite: null when it already holds what Apply writes. */
+function stockChange(p){
+  const ps = passFor(p), k = p.stockSrc || {};
+  if(ps === "rough" || !k.radial || !k.axial) return null;
+  const c = clearanceOf(readLimits()), want = ps === "wall" ? { radial:0, axial:c } : { radial:c, axial:0 }, now = p.stock || {};
+  const same = a => typeof now[a] === "number" && Math.abs(now[a] - want[a]) <= 1e-4;
+  const neg = now.radial < 0 || now.axial < 0;
+  return !neg && same("radial") && same("axial") ? null : { now, want, neg };
+}
 /* Whether Apply would change anything: what it would write, rounded the way Python writes it,
    against what Fusion holds now. After a successful Apply the ops are read again, so this
    turns false and the button greys out until a limit or the selection changes. */
-function pending(p){
-  const it = applyItem(p), same = (a, b, tol) => isFinite(a) && isFinite(b) && Math.abs(a - b) <= tol;
+function pending(p, o){
+  const it = applyItem(p, o), same = (a, b, tol) => isFinite(a) && isFinite(b) && Math.abs(a - b) <= tol;
+  if(it.widenRamp) return true;
   if(!same(Math.floor(it.n), p.op.n, 0.5) || !same(Math.floor(it.vf), p.op.vf, 0.5)) return true;
   const r4 = v => Math.round(v * 1e4) / 1e4;
   if(it.ae !== undefined && !same(r4(it.ae), p.op.ae, 1e-3)) return true;
@@ -901,52 +973,212 @@ function pending(p){
   if(it.rampVf !== undefined && !same(Math.floor(it.rampVf), rr.vf, 0.5)) return true;
   if(it.rampN !== undefined && !same(Math.floor(it.rampN), rr.n, 0.5)) return true;
   if(it.rampAngle !== undefined && !same(Math.round(it.rampAngle * 1e3) / 1e3, rr.angle, 1e-3)) return true;
-  if(it.pass !== "rough"){
+  if(it.pass !== "rough" && !it.keepStock){
     const c = clearanceOf(readLimits()), want = it.pass === "wall" ? [0, c] : [c, 0], s = p.stock || {};
     if(!same(want[0], s.radial, 1e-4) || !same(want[1], s.axial, 1e-4)) return true;
   }
   return false;
 }
-function applyTargets(){ return optimizedOps().filter(pending); }
-function applyItem(p){
+/* Ops the Apply button acts on: anything that differs from Fusion, and ops whose helix could be widened. */
+function applyTargets(){ return optimizedOps().filter(p => pending(p) || !!widenPlan(p)); }
+/* o: { keepStock, widen } from the confirm box. */
+function applyItem(p, o){
+  o = o || {};
   const b = results[opKey(p)].opt.best, ps = passFor(p), it = { id:opKey(p), n:b.n, vf:b.vf, pass:ps };
-  const rp = results[opKey(p)].ramp;
+  let rp = results[opKey(p)].ramp;
+  if(o.widen){ const w = widenPlan(p), rw = w ? widenedRamp(p, w) : null; if(rw && rw.vf > 0){ rp = rw; it.widenRamp = true; } }
   if(ps === "rough" && rp && rp.vf > 0){ it.rampVf = rp.vf; if(p.rampSrc && p.rampSrc.n) it.rampN = rp.n;
     if(rp.angleChanged && p.rampSrc && p.rampSrc.angle) it.rampAngle = rp.angle; }
   if(ps === "rough"){
-    const k = keeps(p), o = geomOverride(p);
-    if(p.kind !== "slot"){ if(!k.ae) it.ae = b.ae; else if(isFinite(o.ae)) it.ae = o.ae; }
-    if(!k.ap) it.ap = b.ap; else if(isFinite(o.ap)) it.ap = o.ap;
+    /* A depth or width typed under Current only describes the cut when Fusion has no parameter
+       for it (single depth, single pass): there is nothing to write then. */
+    const k = keeps(p), g2 = geomOverride(p), src = p.src || {};
+    if(p.kind !== "slot"){ if(!k.ae) it.ae = b.ae; else if(isFinite(g2.ae) && src.ae) it.ae = g2.ae; }
+    if(!k.ap && !p.singleDepth) it.ap = b.ap; else if(isFinite(g2.ap) && src.ap) it.ap = g2.ap;
   }
+  if(ps !== "rough" && o.keepStock) it.keepStock = true;
   return it;
 }
+/* What the confirm will send, with the box's choices: [{ p, it }]. */
+function confirmPlan(){
+  const out = [];
+  applyTargets().forEach(p => {
+    const o = { keepStock: !!confirmOpts.keep[opKey(p)], widen: confirmOpts.widen };
+    if(pending(p, o)) out.push({ p, it: applyItem(p, o) });
+  });
+  return out;
+}
+/* [what it is, Fusion parameter] for everything one item makes Python write. */
+function itemWrites(p, it){
+  const s = p.src || {}, r = p.rampSrc || {}, d = p.rampDiaSrc || {}, k = p.stockSrc || {}, out = [];
+  const add = (label, name) => { if(name) out.push([label, name]); };
+  add("spindle speed", s.n); add("cutting feed", s.vf);
+  if(it.ae !== undefined) add("stepover", s.ae);
+  if(it.ap !== undefined) add("stepdown", s.ap);
+  if(it.rampVf !== undefined) add("ramp feed", r.vf);
+  if(it.rampN !== undefined) add("ramp spindle speed", r.n);
+  if(it.rampAngle !== undefined) add("ramp angle", r.angle);
+  if(it.widenRamp){ const w = widenPlan(p); if(w && w.dia !== null) add("ramp helix diameter", d.dia); add("minimum ramp diameter", d.minDia); }
+  if(it.pass !== "rough" && !it.keepStock){ add("radial stock to leave", k.radial); add("axial stock to leave", k.axial); }
+  return out;
+}
+const mmTxt = v => typeof v === "number" && isFinite(v) ? String(+v.toFixed(3)) : "?";
+/* The confirm box: per op, what Apply overwrites that someone may have set on purpose. Empty string = nothing to say. */
+function confirmHtml(){
+  const targets = applyTargets(), sent = {}, rows = [];
+  confirmPlan().forEach(x => sent[opKey(x.p)] = x.it);
+  let anyWide = false;
+  targets.forEach(p => {
+    const k = opKey(p), it = sent[k] || applyItem(p, { keepStock: !!confirmOpts.keep[k], widen: confirmOpts.widen }), lines = [];
+    const sc = stockChange(p);
+    if(sc){
+      lines.push(`<div class="ln w">Stock to leave is radial ${mmTxt(sc.now.radial)} / axial ${mmTxt(sc.now.axial)} mm${p.stockOn === false ? " (switched off)" : ""}${sc.neg ? ", negative: probably set on purpose" : ""}. ` +
+        `${PASS_LABEL[passFor(p)]} sets radial ${mmTxt(sc.want.radial)} / axial ${mmTxt(sc.want.axial)} mm.</div>` +
+        `<label class="chk"><input type="checkbox" data-keep="${esc(k)}"${confirmOpts.keep[k] ? " checked" : ""}>Keep stock to leave (write feeds and speeds only)</label>`);
+    }
+    itemWrites(p, it).forEach(([label, name]) => {
+      const ex = p.linked && p.linked[name];
+      if(ex) lines.push(`<div class="ln w">${esc(label[0].toUpperCase() + label.slice(1))} is linked to <b>${esc(ex.length > 60 ? ex.slice(0, 59) + "…" : ex)}</b> and will become a fixed number.</div>`);
+    });
+    const fm = fluteMismatch(p);
+    if(fm) lines.push(`<div class="ln w">The tool description says ${fm.described} flutes, the library says ${fm.stored}. These feeds are for ${flutesFor(p).z}.</div>`);
+    const w = widenPlan(p);
+    if(w){
+      anyWide = true;
+      const rw = widenedRamp(p, w), from = `helix Ø ${mmTxt(p.ramp.dia)}${w.dia !== null ? ` → ${mmTxt(w.dia)}` : ""} mm, minimum Ø ${mmTxt(p.ramp.minDia)} → ${mmTxt(w.minDia)} mm`;
+      if(!(rw && rw.vf > 0)) lines.push(`<div class="ln w">Ramp helix can’t be widened here: ${esc(rw && rw.skip || "no ramp feed")}.</div>`);
+      else if(confirmOpts.widen) lines.push(`<div class="ln">Ramp ${from}; ramp feed ${f(Math.floor(rw.vf), 0)} mm/min for the wider helix.</div>`);
+      else lines.push(`<div class="ln">Minimum ramp Ø ${mmTxt(p.ramp.minDia)} mm is under the Ø ${mmTxt(p.tool.D)} mm tool: its centre cuts.</div>`);
+    }
+    if(lines.length) rows.push(`<div class="opn">${esc(p.operation)}${sent[k] ? "" : " <span>· nothing to write</span>"}</div>` + lines.join(""));
+  });
+  if(!rows.length) return "";
+  const n = Object.keys(sent).length;
+  return `<div><b>Before writing ${n} op${n === 1 ? "" : "s"}:</b></div>` + rows.join("") +
+    (anyWide ? `<label class="chk" style="margin-top:6px;padding-left:0"><input type="checkbox" id="widenChk"${confirmOpts.widen ? " checked" : ""}>Also widen the ramp helix to Ø 2×D (minimum Ø 1.25×D)</label>` : "") +
+    `<div class="acts"><button type="button" class="btn" data-act="cancel">Cancel</button></div>`;
+}
+/* Names for the Fusion parameters Apply writes, as Fusion's operation dialog labels them. */
+const PARAM_LABEL = { tool_spindleSpeed:"Spindle speed", tool_feedCutting:"Cutting feed", optimalLoad:"Optimal load", stepover:"Stepover",
+  maximumStepover:"Maximum stepover", maximumStepdown:"Maximum stepdown", stepdown:"Stepdown", tool_feedRamp:"Ramp feed",
+  tool_rampSpindleSpeed:"Ramp spindle speed", rampAngle:"Ramp angle", helicalRampDiameter:"Helical ramp diameter",
+  minimumRampDiameter:"Minimum ramp diameter", useStockToLeave:"Stock to leave", stockToLeave:"Radial stock to leave",
+  verticalStockToLeave:"Axial stock to leave" };
+/* One written parameter as "old -> new" text; an old expression in other units or a formula also gets its value. */
+function changeText(w, arrow){
+  let old = String(w.old ?? "");
+  if(typeof w.oldValue === "number" && isFinite(w.oldValue) && !/^\s*[-+]?\d+\.?\d*\s*(mm\/min|mm|rpm|deg)?\s*$/.test(old))
+    old += ` (= ${+w.oldValue.toFixed(4)}${w.unit ? " " + w.unit : ""})`;
+  return `${old || "(blank)"} ${arrow} ${w.new}`;
+}
+function reportHtml(R){
+  const head = R.kind === "revert" ? "Reverted" : "Applied", done = R.rows.filter(x => x.ok).length;
+  let h = `<div><b>${head}: ${done} of ${R.rows.length} op${R.rows.length === 1 ? "" : "s"}</b>${R.kind === "revert" ? " · old value is what Apply had written" : ""}</div>`;
+  R.rows.forEach(x => {
+    h += `<div class="opn">${esc(x.operation)}${x.bind ? ` <span>· limited by ${esc(x.bind)}</span>` : ""}</div>`;
+    (x.written || []).forEach(w => { h += `<div class="ln">${esc(PARAM_LABEL[w.name] || w.name)}: ${esc(changeText(w, "→"))}</div>`; });
+    (x.problems || []).forEach(t => { h += `<div class="ln w">${esc(t)}</div>`; });
+    if(!x.ok && x.reason) h += `<div class="ln w">Not changed: ${esc(x.reason)}</div>`;
+  });
+  if(R.showText) h += `<div class="ln w">Couldn’t reach the clipboard. Select the text below and press Ctrl+C.</div><textarea id="reportText" readonly></textarea>`;
+  return h + `<div class="acts"><button type="button" class="btn" data-act="copy">${R.copied ? "Copied" : "Copy report"}</button><button type="button" class="btn" data-act="close">Close</button></div>`;
+}
+/* The report as a plain-text table: operation, tool, parameter, old -> new, binding limit. */
+function reportText(R){
+  const rows = [["Operation", "Tool", "Parameter", "Old -> New", "Limited by"]];
+  R.rows.forEach(x => {
+    (x.written || []).forEach(w => rows.push([x.operation, x.tool || "", PARAM_LABEL[w.name] || w.name, changeText(w, "->"), x.bind || ""]));
+    (x.problems || []).forEach(t => rows.push([x.operation, x.tool || "", "(problem)", t, ""]));
+    if(!x.ok && x.reason) rows.push([x.operation, x.tool || "", "(not changed)", x.reason, ""]);
+  });
+  const wd = rows[0].map((_, c) => Math.max(...rows.map(r => String(r[c]).length)));
+  const line = r => r.map((v, c) => c === r.length - 1 ? String(v) : String(v).padEnd(wd[c])).join("  ").trimEnd();
+  return [`djr_cutoptimizer v${VERSION} · ${R.kind === "revert" ? "Revert" : "Apply"} report · ${R.when}`, line(rows[0]), wd.map(n => "-".repeat(n)).join("  ")]
+    .concat(rows.slice(1).map(line)).join("\n") + "\n";
+}
+function copyText(t){
+  const viaCommand = () => {
+    const ta = document.createElement("textarea"); ta.value = t; ta.setAttribute("readonly", "");
+    ta.style.position = "fixed"; ta.style.opacity = "0"; document.body.appendChild(ta); ta.select();
+    let ok = false; try{ ok = document.execCommand("copy"); }catch(e){} ta.remove(); return ok;
+  };
+  try{ if(navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(t).then(() => true, viaCommand); }catch(e){}
+  return Promise.resolve(viaCommand());
+}
+function onCopyReport(){
+  if(!lastReport) return;
+  const R = lastReport, t = reportText(R);
+  copyText(t).then(ok => {
+    if(lastReport !== R) return;
+    R.copied = !!ok; R.showText = !ok; renderBox();
+    const ta = $("reportText"); if(ta){ ta.value = t; ta.focus(); ta.select(); }
+  });
+}
+/* The box above the footer: the confirm while Apply is armed, else the last report. */
+function renderBox(){
+  const html = applyArm ? confirmHtml() : lastReport ? reportHtml(lastReport) : "";
+  if(html === boxHtml) return;
+  boxHtml = html;
+  const box = $("applybox"); box.innerHTML = html; box.classList.toggle("hidden", !html);
+}
+function onBox(e){
+  const t = e.target;
+  if(e.type === "change"){
+    if(t.dataset && t.dataset.keep !== undefined) confirmOpts.keep[t.dataset.keep] = t.checked;
+    else if(t.id === "widenChk") confirmOpts.widen = t.checked;
+    else return;
+    renderApply(); return;
+  }
+  const act = t.closest && t.closest("[data-act]"); if(!act) return;
+  if(act.dataset.act === "cancel"){ disarm(); renderApply(); }
+  else if(act.dataset.act === "copy") onCopyReport();
+  else if(act.dataset.act === "close"){ lastReport = null; renderBox(); }
+}
 function renderApply(){
-  const btn = $("apply"), t = applyTargets(), n = t.length;
-  btn.disabled = !FUSION || busy || !n;
-  btn.textContent = busy ? "Applying…" : applyArm ? `Confirm: write ${n} op${n === 1 ? "" : "s"}` : n > 1 ? `Apply to ${n} ops` : "Apply";
+  const btn = $("apply"), t = applyTargets(), n = t.filter(p => pending(p)).length;
+  if(applyArm && !t.length) disarm();          // the selection or a limit changed under the confirm
+  const nSend = applyArm ? confirmPlan().length : 0;
+  btn.disabled = !FUSION || busy || !t.length || (!!applyArm && !nSend);
+  btn.textContent = busy ? "Applying…" : applyArm ? `Confirm: write ${nSend} op${nSend === 1 ? "" : "s"}` : n > 1 ? `Apply to ${n} ops` : "Apply";
   const doubt = (mode === "one" ? (ops[idx] && ops[idx].ok ? [ops[idx]] : []) : readable()).filter(flutesInDoubt).length;
-  btn.title = !FUSION ? "Open this panel in Fusion to apply" : doubt && !n ? "Enter the flute count first: the tool has none"
-    : !n && optimizedOps().length ? "Already applied: Fusion holds these values. Change a limit or the selection to apply again."
-    : !n ? "Nothing optimized to apply yet"
+  btn.title = !FUSION ? "Open this panel in Fusion to apply" : doubt && !t.length ? "Enter the flute count first: the tool has none"
+    : !t.length && optimizedOps().length ? "Already applied: Fusion holds these values. Change a limit or the selection to apply again."
+    : !t.length ? "Nothing optimized to apply yet"
+    : !n ? "Fusion already holds these feeds and speeds. Click to see the option to widen the ramp helix."
     : "Write spindle speed and feed, the helix ramp feed on roughing (and stock to leave on finish passes), then regenerate the toolpaths";
+  renderBox();
 }
 function onApply(){
   const t = applyTargets();
   if(!t.length || busy) return;
-  if(!applyArm){ applyArm = setTimeout(() => { applyArm = 0; renderApply(); }, 4000); renderApply(); return; }
-  clearTimeout(applyArm); applyArm = 0;
-  const items = t.map(applyItem), L = readLimits();
+  if(!applyArm){
+    lastReport = null; boxHtml = null;
+    applyArm = true;
+    /* Nothing to warn about or choose: the old quick second click, which times out. */
+    if(!confirmHtml()) applyArm = setTimeout(() => { applyArm = 0; renderApply(); }, 4000);
+    renderApply(); return;
+  }
+  const plan = confirmPlan();
+  if(!plan.length) return;
+  disarm();
+  const items = plan.map(x => x.it), L = readLimits();
+  /* Kept for the report: the reread after Apply clears the results. */
+  const meta = {}; plan.forEach(x => { const p = x.p; meta[opKey(p)] = { operation: p.operation,
+    tool: [p.toolNumber != null ? "T" + p.toolNumber : "", p.toolDesc || ""].filter(Boolean).join(" "), bind: results[opKey(p)].opt.best.bindLabel }; });
   busy = true; renderApply(); setMsg(""); setStatus("");
   send("apply", { items, clearance: clearanceOf(L) }).then(r => {
     busy = false;
     if(!r){ renderApply(); setMsg("No answer from Fusion."); return; }
     if(/unknown action/.test(r.reason || "")){ renderApply();
       setMsg("Fusion is still running an older copy of the add-in, so nothing was changed. Close and reopen Fusion, then try again."); return; }
-    const name = id => { const p = ops.find(o => opKey(o) === id); return p ? p.operation : id; };
+    const name = id => (meta[id] || {}).operation || id;
     const fails = (r.results || []).filter(x => !x.ok);
     const ok = r.applied ? `✓ Applied to ${r.applied} op${r.applied === 1 ? "" : "s"}${r.generating ? ", regenerating" : ""}` : "";
     const bad = fails.length ? `${fails.length === 1 ? "1 operation wasn’t" : fails.length + " operations weren’t"} changed. ` +
       fails.map(x => `${name(x.id)}: ${x.reason}`).join(" ") : (r.applied ? "" : (r.reason || "Nothing was changed."));
+    if((r.results || []).length) lastReport = { kind: "apply", when: new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC",
+      rows: r.results.map(x => Object.assign({ operation: x.id }, meta[x.id], { ok: !!x.ok, reason: x.reason || "",
+        written: (x.written || []).map(w => typeof w === "string" ? { name: w.split(" = ")[0], old: "?", new: w.split(" = ")[1] || "" } : w) })) };
     $("revert").classList.toggle("hidden", !r.canRevert);
     reread(ok, bad);
   }, () => { busy = false; renderApply(); setMsg("Couldn’t reach Fusion."); });
@@ -985,11 +1217,17 @@ function onSavePreset(){
 }
 function onRevert(){
   if(busy) return;
-  busy = true; renderApply(); setStatus("");
+  disarm(); busy = true; renderApply(); setStatus("");
   send("revert", {}).then(r => {
-    busy = false; $("revert").classList.add("hidden");
-    if(r && r.ok) reread(`↶ Reverted ${r.reverted} op${r.reverted === 1 ? "" : "s"}, regenerating`, "");
-    else reread("", r && r.reason || "Couldn’t revert.");
+    busy = false; $("revert").classList.toggle("hidden", !(r && r.canRevert));
+    const rows = (r && r.results || []).map(x => ({ operation: x.operation || x.id, ok: !!x.ok, written: x.written || [], problems: x.problems || [] }));
+    lastReport = rows.length ? { kind: "revert", when: new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC", rows } : null;
+    boxHtml = null;
+    /* Python reads every parameter back: anything that didn't return to its old value is named. */
+    const bad = rows.filter(x => !x.ok).map(x => `${x.operation}: ${x.problems.join("; ")}.`).join(" ");
+    const n = r && r.reverted || 0;
+    reread(n ? `↶ Reverted ${n} op${n === 1 ? "" : "s"}${r.generating === false ? "" : ", regenerating"}` : "",
+      r && r.ok ? "" : [r && r.reason || "Couldn’t revert.", bad].filter(Boolean).join(" "));
   }, () => { busy = false; renderApply(); setMsg("Couldn’t reach Fusion."); });
 }
 /* Read the ops again so Current shows what Fusion now holds. Success goes in the footer,
@@ -1090,6 +1328,8 @@ function init(){
   }));
   $("apply").addEventListener("click", onApply);
   $("revert").addEventListener("click", onRevert);
+  $("applybox").addEventListener("change", onBox);
+  $("applybox").addEventListener("click", onBox);
   $("savePreset").addEventListener("click", onSavePreset);
   $("presetName").addEventListener("input", () => { presetTyped = !!$("presetName").value.trim(); renderPreset(); });
 
@@ -1100,6 +1340,7 @@ function init(){
     const p = ops[idx]; if(!p || !p.ok) return;
     const o = overrides["geom:" + opKey(p)] || (overrides["geom:" + opKey(p)] = {});
     const v = parseFloat(e.target.value); o[k === "c_ae" ? "ae" : "ap"] = isFinite(v) && v > 0 ? v : undefined;
+    saveWorking();                              // remembered per operation, like helix and stickout
     delete results[opKey(p)]; schedule();
   }));
   ms.addEventListener("change", () => {

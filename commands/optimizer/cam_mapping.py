@@ -3,9 +3,9 @@ Pure mapping from Fusion CAM parameters to the calculator's inputs (mm, rpm, mm/
 and the reverse: which parameters Apply writes (plan_writes) and how to check them
 (write_matches). No adsk import, so it runs under pytest.
 
-**The parameter names below are unverified.** They come from the handoff and common
-Fusion naming. Run fusion/scripts/djr_dump_cam_params on an adaptive, a 2D contour and
-a slot, commit the output to docs/cam_params/, then fix these tables to match.
+The parameter names below were checked against a Fusion 2706 dump of 28 operations made
+with scripts/djr_dump_cam_params (docs/cam_params/README.md, tests/fixtures/
+fusion_dump_ops.json). Not in that dump, so still unverified: a slot, and surface speed.
 """
 from __future__ import annotations
 
@@ -57,6 +57,13 @@ RAMP_NAMES = {
 }
 RAMP_KIND = {'vf': 'feed', 'n': 'rpm', 'angle': 'deg', 'dia': 'len', 'minDia': 'len'}
 RAMP_TYPE = ['rampType']
+# "Also widen the ramp helix" (opt-in on Apply): the helix goes to 2 x D and the diameter
+# Fusion may shrink it to goes to 1.25 x D, so the tool's centre never cuts.
+RAMP_WIDE_FACTOR = 2.0
+RAMP_WIDE_MIN_FACTOR = 1.25
+# The "Multiple Depths" checkbox (a boolean). Off means the operation cuts its whole depth in
+# one pass and maximumStepdown is switched off.
+MULTI_DEPTH_FLAG = ['doMultipleDepths']
 MAX_RAMP_ANGLE = 15.0               # degrees; matches RampPlan.ANGLE_MAX in web/ramp.js
 # The "Stock to Leave" checkbox that enables the two values (a boolean parameter).
 STOCK_FLAG = ['useStockToLeave']
@@ -106,6 +113,8 @@ KIND = {'n': 'rpm', 'vf': 'feed', 'fz': 'len', 'vc': 'speed', 'ae': 'len', 'ap':
 # lengths in cm (optimalLoad "1 mm" -> 0.1), feeds in mm/min ("7220 mm/min" -> 7220.0),
 # angles in degrees (rampAngle "1.2deg" -> 1.2). Surface speed is unverified.
 INTERNAL_TO_CALC = {'len': 10.0, 'feed': 1.0, 'speed': 1.0, 'rpm': 1.0, 'deg': 1.0, 'count': 1.0}
+# The unit read_value returns each kind in.
+DISPLAY_UNIT = {'len': 'mm', 'feed': 'mm/min', 'rpm': 'rpm', 'deg': 'deg'}
 
 _UNIT = {
     'len':   {'mm': 1.0, 'cm': 10.0, 'm': 1000.0, 'in': 25.4, '"': 25.4, 'ft': 304.8},
@@ -183,6 +192,32 @@ def strategy_status(strategy: str) -> tuple[bool, str]:
     return False, f'The “{strategy}” strategy isn’t one the model covers (it covers adaptive, contour, pocket, slot and face).'
 
 
+_FLUTES_IN_TEXT = re.compile(r'(?<![\w./,])(\d{1,2})\s*-?\s*(?:FLUTES?|FLT|FL)(?![A-Za-z\d])', re.IGNORECASE)
+
+
+def flutes_in_description(text: Optional[str]) -> Optional[int]:
+    """The flute count a tool description states ('3 FLUTE', '3-FLUTE', '3FL'), or None.
+
+    None too when the text gives two different counts. Used only to warn: the library's own
+    count always wins."""
+    if not isinstance(text, str):
+        return None
+    found = {int(m) for m in _FLUTES_IN_TEXT.findall(text)}
+    found = {z for z in found if 1 <= z <= 16}
+    return found.pop() if len(found) == 1 else None
+
+
+def is_linked(expression) -> bool:
+    """True when a parameter's expression is a formula or a reference to another parameter
+    ('tool_feedPlunge', 'tool_diameter * 0.5'), not a plain number with an optional unit.
+    Writing a value to such a parameter replaces the link with a fixed number."""
+    if not isinstance(expression, str) or not expression.strip():
+        return False
+    if expression.strip().lower() in ('true', 'false'):
+        return False
+    return _NUM_UNIT.match(expression.replace('\u00a0', ' ')) is None
+
+
 def flutes_from_json(tool_json: Optional[str]) -> Optional[int]:
     """The flute count from Tool.toJson() (the tool library's own record: geometry.NOF)."""
     try:
@@ -227,10 +262,16 @@ def build_payload(strategy: str, op_params: dict, tool_params: dict, op_name: st
     # A stepover or stepdown Fusion has switched off (a single-pass contour's maximumStepover,
     # maximumStepdown with multiple depths off) isn't the cut's engagement, and 0 isn't one either:
     # leave it unknown so the panel asks for it, and never write to it.
+    switched_off = set()
     for k in ('ae', 'ap'):
         name = src.get(k)
         if name and (not editable(op_params, name) or not (op.get(k) or 0) > 0):
             op[k], src[k] = None, None
+            switched_off.add(k)
+    # One depth of cut: Multiple Depths is off, or the stepdown is switched off or zero. The
+    # depth isn't in any parameter that can be trusted, so the panel asks for it.
+    multi = next((op_params[n][1] for n in MULTI_DEPTH_FLAG if n in op_params and isinstance(op_params[n][1], bool)), None)
+    single_depth = op.get('ap') is None and (multi is False or 'ap' in switched_off)
     if kind_or_reason == 'slot':
         op['ae'] = tool['D']
     missing = [k for k in ('D', 'z') if tool.get(k) is None] + [k for k in ('n', 'vf', 'ae', 'ap') if op.get(k) is None]
@@ -246,11 +287,27 @@ def build_payload(strategy: str, op_params: dict, tool_params: dict, op_name: st
     stock = {k: read_value(op_params, names, 'len') for k, names in STOCK_NAMES.items()}
     stock_src = {k: found_name(op_params, names, 'len') for k, names in STOCK_NAMES.items()}
     stock_src['flag'] = next((n for n in STOCK_FLAG if n in op_params and isinstance(op_params[n][1], bool)), None)
-    return {'ok': True, 'operation': op_name, 'strategy': strategy, 'strategyLabel': label, 'kind': kind_or_reason,
-            'toolNumber': card['number'], 'toolDesc': card['description'],
-            'tool': tool, 'op': op, 'material': material, 'missing': missing,
-            'src': src, 'stock': stock, 'stockSrc': stock_src,
-            'ramp': ramp, 'rampSrc': ramp_src}
+    # The helix diameters, for the opt-in "widen the ramp helix". Null when greyed out.
+    ramp_dia_src = {k: found_name(op_params, RAMP_NAMES[k], 'len') for k in ('dia', 'minDia')}
+    for k, name in list(ramp_dia_src.items()):
+        if name and not editable(op_params, name):
+            ramp_dia_src[k] = None
+    # Every parameter Apply may write whose value is a formula or a link to another parameter:
+    # name -> expression. Apply replaces it with a fixed number, so the panel says so first.
+    writable = [src.get(k) for k in ('n', 'vf', 'ae', 'ap')] + list(ramp_src.values()) \
+        + [stock_src.get('radial'), stock_src.get('axial')] + list(ramp_dia_src.values())
+    linked = {n: str(op_params[n][0]).strip() for n in writable if n and is_linked(op_params[n][0])}
+    out = {'ok': True, 'operation': op_name, 'strategy': strategy, 'strategyLabel': label, 'kind': kind_or_reason,
+           'toolNumber': card['number'], 'toolDesc': card['description'],
+           'tool': tool, 'op': op, 'material': material, 'missing': missing,
+           'src': src, 'stock': stock, 'stockSrc': stock_src,
+           'stockOn': op_params[stock_src['flag']][1] if stock_src['flag'] else None,
+           'ramp': ramp, 'rampSrc': ramp_src, 'rampDiaSrc': ramp_dia_src,
+           'linked': linked, 'singleDepth': single_depth}
+    said = flutes_in_description(card['description'])
+    if said is not None and z is not None and said != z:
+        out['fluteMismatch'] = {'stored': z, 'described': said}
+    return out
 
 
 def max_optimal_load(op_params: dict, D: Optional[float], ae_now: Optional[float]) -> Optional[float]:
@@ -302,9 +359,29 @@ def _fmt(v: float) -> str:
     return f'{round(v, 4):g}'
 
 
+def widened_ramp(D: Optional[float], dia: Optional[float], min_dia: Optional[float]) -> Optional[dict]:
+    """The helix diameters "widen the ramp helix" writes, in mm: {'dia': x or None, 'minDia': y}.
+
+    None when the operation doesn't qualify: only one whose minimum ramp diameter is under the
+    tool diameter does. The helix goes to 2 x D (never narrower than it is: 'dia' is None when
+    it is already that wide) and the minimum to 1.25 x D."""
+    D, dia, min_dia = _num(D), _num(dia), _num(min_dia)
+    if not (D and D > 0 and min_dia is not None and 0 <= min_dia < D - 1e-6):
+        return None
+    wide = round(RAMP_WIDE_FACTOR * D, 3)
+    return {'dia': None if (dia is not None and dia >= wide - 1e-6) else wide,
+            'minDia': round(RAMP_WIDE_MIN_FACTOR * D, 3)}
+
+
 def plan_writes(src: dict, item: dict, clearance: float, stock_src: Optional[dict] = None,
-                ae_max: Optional[float] = None, ramp_src: Optional[dict] = None) -> list:
+                ae_max: Optional[float] = None, ramp_src: Optional[dict] = None,
+                tool_d: Optional[float] = None, ramp: Optional[dict] = None,
+                ramp_dia_src: Optional[dict] = None) -> list:
     """The parameter writes for one operation: [(name, expression, kind, target)].
+
+    item.keepStock leaves a finish pass's stock to leave as it is. item.widenRamp also writes
+    the helix diameters of widened_ramp (needs tool_d, ramp and ramp_dia_src from the payload);
+    an operation whose minimum ramp diameter is already the tool diameter or more is left alone.
 
     item: {n, vf, pass, ae?, ap?} from the panel (rpm, mm/min, mm). ae/ap are written only
     when given; ae_max caps an adaptive's optimal load (see max_optimal_load). rampVf/rampN
@@ -356,11 +433,22 @@ def plan_writes(src: dict, item: dict, clearance: float, stock_src: Optional[dic
         if name:
             a = round(a, 3)
             writes.append((name, f'{_fmt(a)} deg', 'deg', a))
+    if item.get('widenRamp'):
+        ramp, ramp_dia_src = ramp or {}, ramp_dia_src or {}
+        wide = widened_ramp(tool_d, ramp.get('dia'), ramp.get('minDia'))
+        if wide is not None:
+            if not ramp_dia_src.get('minDia') or (wide['dia'] is not None and not ramp_dia_src.get('dia')):
+                raise ValueError('Couldn’t find this operation’s ramp helix diameter parameters (or Fusion has '
+                                 'them switched off), so the helix can’t be widened. Untick the widen box and apply again.')
+            # The helix first: the minimum may not be above it.
+            if wide['dia'] is not None:
+                writes.append((ramp_dia_src['dia'], f'{_fmt(wide["dia"])} mm', 'len', wide['dia']))
+            writes.append((ramp_dia_src['minDia'], f'{_fmt(wide["minDia"])} mm', 'len', wide['minDia']))
 
     p = item.get('pass') or 'rough'
     if p not in PASSES:
         raise ValueError(f'Unknown pass “{p}”.')
-    if p != 'rough':
+    if p != 'rough' and not item.get('keepStock'):
         c = _num(clearance)
         if c is None or not 0 <= c <= 2:
             raise ValueError('Finish clearance must be between 0 and 2 mm.')
