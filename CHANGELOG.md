@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+Clearer panel. Presentation, wording and docs only: the model and the Python side are unchanged. Checked in headless Chrome with real operation payloads, not in Fusion.
+
+**The verdict is a headline and short lines.** The paragraph of up to 15 sentences under Results is now one headline, what limits the cut and the gain ("Limited by cutting force. 2.1× faster"), then short lines in three groups: *Act on this* (the current cut is over a limit, a thin or rubbing ramp, chip evacuation, centre cutting, runout, a flute count that disagrees), *Ramp* (angle, helix, chip, descent) and *Assumed* (helix, stickout, ramp angle or diameter, a material not saved yet). An empty group is not shown. The centre-cutting line says that Apply's confirm offers to widen the helix, when it does.
+
+**The gain is large, above the table.** ×2.10 with "faster than now" and the removal rate now → best. It is amber when the result is slower. The removal-rate row is highlighted, and short bars beside peak force, force slope and deflection show how much of each limit the optimized cut uses. The gain and the bars were computed before but hidden.
+
+**"No result" says what to change.** One operation now gets the short reason the bulk table had, plus what to change: the stepdown that works ("A stepdown of 6.60 mm or less works"), which limit to raise, or which *Keep* box to untick. The model's full sentence stays underneath as the detail. In bulk, a row with no result names the stepdown that works and opens on a click.
+
+**A result on a roughing floor is flagged.** When the stepover sits on *Min rough stepover* or the chip on *Min rough chip*, the verdict says so and suggests unticking *Keep stepdown*; with no *Max feed* set it also asks for one. This replaces the old "2% floor" hint, which could no longer fire.
+
+**More limits is grouped.** Machine, Cut, Ramp and Finish, in that order. *Profile* moved to the top of Limits, above *Material*. *Max chip* and *Min chip* moved into Cut.
+
+**Every limit has a tooltip, and some have plainer names.** *Max force slope* is *Force rise per degree (chatter)*, *Feed reached* is *Feed actually reached*, *Max spindle* is *Max spindle speed*, *Efficiency* is *Spindle efficiency*, *Limit power* is *Limit spindle power*, *Max deflection* is *Max tool deflection*, *Min/Max surface speed* is *Min/Max cutting speed*, *Max chip* and *Min chip* are *Max chip thickness* and *Min chip thickness*, *Helix if unknown* is *Helix angle if unknown*, *Runout (TIR)* is *Tool runout (TIR)*. Saved limit profiles are not affected: the stored names are the same.
+
+**The footer says why Apply is grey.** The reason was only in the button's tooltip. It now shows in the footer line: "Apply is off: Fusion already holds these values. Change a limit, the pass or the selection."
+
+**Successes no longer look like warnings.** "Saved limits" and "Material saved" used the amber box with a warning icon. They now show in the footer in green, like Apply and Revert. The amber box is for problems; notes such as "Showing the first N operations" are neutral. A success message is cleared when you select another operation.
+
+**Fixed: the bulk table's Best column** used a colour that was never defined. It is bold, like the optimized column for one operation.
+
 Five guards against thin chips and optimistic limits. Blank fields keep the old behaviour, except the roughing floors, which are on by default.
 
 **Roughing floors (changes results).** A rough pass no longer gets a stepover under 5 % of the tool diameter or a chip under 40 % of *Max chip*. Before, a force-limited rough cut slid down to a 2 % stepover: a 3/8" adaptive at full flute depth came back with a 0.19 mm stepover and a chip at 19 % of the chart value. Now the optimizer takes depth off instead. If the stepdown is kept and no cut holds both floors, the result says so and names the stepdown that works (9.92 mm for that 3/8" tool at 30 N). Two new fields under *More limits*, *Min rough stepover* and *Min rough chip*, change the floors; 0 turns one off. Finish passes are not affected. A kept stepover is left as it is.

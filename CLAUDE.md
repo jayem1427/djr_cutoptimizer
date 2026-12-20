@@ -7,7 +7,7 @@ A Fusion add-in (Python) that opens the djr_cutcalculator page in a palette, fil
 | What | Where |
 |---|---|
 | This repo | `jayem1427/djr_cutoptimizer`, branch `main`. The repo root **is** the add-in folder. |
-| Model source | `jayem1427/cutcalculator` (`optimizer.js` and its Node tests). `web/optimizer.js` here is a copy made by `tools/sync_web.py`; never edit it directly. `web/panel.html` is owned here. |
+| Model source | `jayem1427/cutcalculator` (`optimizer.js` and its Node tests). `web/optimizer.js` here started as a copy made by `tools/sync_web.py`. **It is now ahead of the cutcalculator copy**: `VERSION` 1.2.0 here (rough floors, runout, the pocket/contour rules) against 1.0.0 there. Port those changes to cutcalculator before running `tools/sync_web.py`, or the sync overwrites them. `web/panel.html` is owned here. |
 | Installed add-in | `%APPDATA%\Autodesk\Autodesk Fusion 360\API\AddIns\djr_cutoptimizer\` |
 | Limit profiles | `%APPDATA%\djr_cutoptimizer\limit_profiles.json` (Mac: `~/Library/Application Support/djr_cutoptimizer/`) |
 | Material per setup | setup attribute group `djr_cutcalc`, name `material` |
@@ -28,26 +28,30 @@ commands/optimizer/
   profiles.py        PURE: limit profiles JSON (atomic write)
 web/panel.html       the compact panel the palette opens (owned here). Holds the material table
                      (kc1, mc, chip limits), deflection, per-op-type defaults and the bulk view.
-web/optimizer.js     the model (copied from cutcalculator; see above)
+web/optimizer.js     the model (shared with cutcalculator, currently ahead of it; see above)
 web/ramp.js          PURE helical-ramp helpers (RampPlan), owned here
 docs/images/         README renderings of panel.html (headless Chrome, fake bridge, sample ops)
 scripts/djr_dump_cam_params/  Fusion script that dumps every op/tool parameter
 tools/               build_release.py, release_intro.md + release_install.md (release notes), sync_web.py
-tests/               test_addin.py (stdlib unittest with a fake adsk), web_optimizer.test.js (Node)
+tests/               test_addin.py (stdlib unittest with a fake adsk), web_optimizer.test.js and web_ramp.test.js (Node),
+                     panel_apply_check.py (the panel in headless Chrome with a fake bridge; Playwright, run by hand)
 ```
 
 ## Bridge
 
 - JS → Python: `adsk.fusionSendData(action, json)` → `palette.incomingFromHTML`; the handler sets `args.returnData`, which the JS receives as a Promise result.
 - Python → JS: `palette.sendInfoToHTML(action, json)` → `window.fusionJavaScriptHandler.handle(action, data)`.
-- Actions from the page: `ready`/`readOps` (every selected op; setups, folders and patterns expand), `getLimits`, `saveLimits`, `setMaterial` (`{material, setups}`), `apply` (`{items:[{id, n, vf, pass, ae?, ap?, rampVf?, rampN?, rampAngle?}], clearance}`), `revert`, `savePreset` (`{id, name, values:{n, vf, rampN?, rampVf?, ae?, ap?}, assign, library}`). To the page: `selectionChanged` (pushed from `ui.activeSelectionChanged` while the palette is visible; an empty selection is ignored), `fusionStatus`.
-- Each op payload carries `src` (the parameter each of n/vf/ae/ap was read from; `ae` is null for slots), `stock` ({radial, axial} mm), `stockSrc` ({radial, axial, flag}), `ramp` ({vf, n, angle, dia, minDia, type}) and `rampSrc` ({vf, n, angle}; angle is null when greyed out). Apply writes back to exactly those names.
+- Actions from the page: `ready`/`readOps` (every selected op; setups, folders and patterns expand), `getLimits`, `saveLimits`, `setMaterial` (`{material, setups}`), `apply` (`{items:[{id, n, vf, pass, ae?, ap?, rampVf?, rampN?, rampAngle?, keepStock?, widenRamp?}], clearance}`; answers `{ok, applied, failed, generating, canRevert, reason, results:[{id, ok, reason?, written:[{name, old, oldValue?, unit?, new}]}]}`), `revert` (answers `{ok, reverted, failed, generating, reason, results:[{id, operation, ok, written, problems}]}`), `savePreset` (`{id, name, values:{n, vf, rampN?, rampVf?, ae?, ap?}, assign, library}`). To the page: `selectionChanged` (pushed from `ui.activeSelectionChanged` while the palette is visible; an empty selection is ignored), `fusionStatus`.
+- Each op payload carries `src` (the parameter each of n/vf/ae/ap was read from; `ae` is null for slots), `stock` ({radial, axial} mm), `stockSrc` ({radial, axial, flag}), `ramp` ({vf, n, angle, dia, minDia, type}) and `rampSrc` ({vf, n, angle}; angle is null when greyed out). Apply writes back to exactly those names. It also carries `id` (setup, name and Fusion's operation id), `rampDiaSrc` ({dia, minDia}), `linked` (parameter name → the expression that drives it), `stockOn`, `singleDepth`, `toolDesc` and, when the description states another flute count, `fluteMismatch` ({stored, described}).
 - **Stepover caps:** `op.aeMax` (adaptives) = Fusion's limit, optimal load + load deviation ≤ 99 % of D (`max_optimal_load`; 0.2·D deviation assumed if unreadable). The panel's optimizer gets min(D, Max stepover % × D, aeMax), and `plan_writes` refuses an optimal load over aeMax.
 - **Helix ramp** (`rampCut` in panel.html): a slot of depth π·Dh·tan(angle) at the cut's rpm under the same limits; the slot's feed is the ramp feed (chip = centre feed per tooth at any helix diameter; no wall multiplier), held to the cutting feed unless that thins the chip under Min ramp chip (`RampPlan.capRampFeed`). Checked at `helicalRampDiameter` and `minimumRampDiameter` (Fusion shrinks to it when cramped), slower wins. Angles from 0.5° up to *Max ramp angle* (`rampMax`, blank = 3°) are tried and the fastest descent (vf·tan α) wins; a steeper ramp comes down; Apply writes `rampAngle`. One lap may cut at most 0.5·D (`maxPitch`); the wall chip must stay ≥ *Min ramp chip* (`rampChipMin`, blank = 0.8·hexMax), enforced as hmMin = chip·2/π. `evacuationRisk` flags ramps deeper than D and helices narrower than D. The pure math is in `web/ramp.js` (`RampPlan`, owned here, Node-tested in `tests/web_ramp.test.js`). 2° and Dh = D assumed when unread; non-helical `rampType` is skipped. Rough passes only.
 - **Feed reached** (`feedReach`, %): `effLimits` raises hmMin to hmMin·100/pct so the min chip holds where the planner slows down; `hmMinBase` keeps the raw value for the ramp.
 - **Tool presets** (`save_preset`): finds the op's tool in `cam.documentToolLibrary` by `toJson()` guid (else `op.tool`), `tool.presets.itemsByName(name)` (case-insensitive) or `presets.add()`, writes `cam_mapping.preset_writes` (preset params `tool_spindleSpeed`, `tool_feedCutting`, `tool_rampSpindleSpeed`, `tool_feedRamp`, `tool_stepover`, `tool_stepdown`), commits with `documentToolLibrary.update(tool)`, then optionally `op.toolPreset = …` and, for `library`, the same preset on the guid-matched tool in local and cloud libraries via `CAMManager.get().libraryManager.toolLibraries` + `updateToolLibrary(url, lib)`. All from Autodesk's API reference; **not yet run in Fusion**. Each op payload carries `preset` (the op's preset name).
-- **Apply state:** `pending(p)` compares what Apply would write (rounded as Python writes it, plus finish stock and ramp) with what Fusion holds; Apply is disabled when nothing differs.
-- **Apply** (`OptimizerCommand.apply`): re-reads each op, calls the pure `cam_mapping.plan_writes`, writes each parameter by expression (a boolean flag by `value.value`), and reads it back with `write_matches`. Any failure restores that op from its snapshot. Changed ops regenerate in one `cam.generateToolpath(ObjectCollection)`. The snapshots of the last apply are kept in memory for `revert`; they're lost when the add-in stops.
+- **Apply state:** `pending(p)` compares what Apply would write (rounded as Python writes it, plus finish stock and ramp) with what Fusion holds; Apply is disabled when nothing differs, unless `widenPlan(p)` has a helix to widen. `renderApply` puts the reason it is disabled in the button's title and in the footer line (`applyWhy`, painted by `paintStatus`).
+- **Confirm box** (`confirmHtml`, `#applybox`): the first click arms Apply. With nothing to say it disarms after 4 s; otherwise the box lists, per op, stock to leave a finish pass would overwrite (`stockChange`, with *Keep stock to leave* → `keepStock`), linked parameters, a flute mismatch, and the opt-in *Also widen the ramp helix* (`widenPlan` → `widenRamp`), and stays until Confirm or Cancel. After Apply or Revert the same box shows the report (`reportHtml`, `reportText` for *Copy report*).
+- **Where messages go:** `setStatus` (footer, green) for successes: Apply, Revert, saved limits, saved material. `setMsg(t)` (`#msg`, amber with a warning icon) for problems only; `setMsg(t, "info")` for neutral notes.
+- **Verdict** (`#verdict`, built in `renderOne` with `verdictHtml`): one headline (binding limit and gain), plain lines for finish and snap notes, then the groups *Act on this*, *Ramp* and *Assumed*; an empty group is left out. A refusal goes through `failHtml`: a headline, *What to change* (the "A stepdown of X mm or less works" part of the model's reason, the limit to raise via `LIMIT_FIELD`, the Keep box to untick) and the model's sentence as the detail. `panel_apply_check.py` expects the single-depth message as the verdict's whole text.
+- **Apply** (`OptimizerCommand.apply`): re-reads each op, calls the pure `cam_mapping.plan_writes`, writes each parameter by expression (a boolean flag by `value.value`), and reads it back with `write_matches`. Any failure restores that op from its snapshot. Changed ops regenerate in one `cam.generateToolpath(ObjectCollection)`. Each result lists what was written with the expression Fusion held before. The snapshots of the last apply are kept in memory for `revert`; they're lost when the add-in stops. `revert` reads every restored parameter back, names the ones that did not return, and is refused in any document but the one the Apply was made in.
 - **Passes:** `rough` / `wall` / `floor`. Finish passes lock ae and ap, use `min(deflMax, deflFinish)`, and write stock to leave: wall = 0 radial / clearance axial; floor = clearance radial / 0 axial. The panel stores the pass in overrides as `pass:<op id>` (only when it differs from `defaultPass`). A finish op's engagement defaults to the max stock the selected rough ops in the same setup leave.
 - Limit profiles: names starting `__` are internal. `__working` holds the panel's working limits and per-tool overrides (helix by tool key, `so:` stickout, `geom:` current stepover/stepdown, `pass:` pass type).
 - The full calculator page was removed from the add-in in v0.3.0 at the owner's request; don't bring it back.
@@ -58,10 +62,11 @@ tests/               test_addin.py (stdlib unittest with a fake adsk), web_optim
 ## Testing
 
 ```bash
-python -m pytest                        # or: python -m unittest discover -s tests -v
+python -m pytest                        # or: python -m unittest discover -s tests -v (WebCopy::test_in_sync_with_calculator fails until optimizer.js is ported upstream)
 node --test tests/web_optimizer.test.js tests/web_ramp.test.js
+python tests/panel_apply_check.py       # needs Playwright; drives the panel with a fake bridge
 python tools/build_release.py --check
-python tools/sync_web.py --check        # only with ../cutcalculator checked out
+python tools/sync_web.py --check        # only with ../cutcalculator checked out; do NOT run the sync itself until 1.2.0 is upstream
 ```
 
 None of this replaces a real Fusion run. Be explicit about what was verified in Fusion versus only in tests.

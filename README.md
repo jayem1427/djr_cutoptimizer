@@ -6,7 +6,7 @@ Click an operation in the Manufacture browser, and a compact panel shows the cur
 
 **No Fusion?** The same model runs in your browser as a standalone calculator: **[jayem1427.github.io/cutcalculator](https://jayem1427.github.io/cutcalculator/)**. Enter a tool and a cut, set your limits, and press Optimize.
 
-> **Status: v0.6. Apply works in Fusion on a roughing operation** (checked on Windows). Finish passes, Revert and the other operation types are tested against a fake Fusion API only, and some CAM parameter names aren't verified on real operations yet. Apply reads every value back and puts an operation back if anything doesn't match, and **Revert** undoes the last Apply. Try it on a copy of a document first. See [Status](#status).
+> **Status: v0.7. Apply works in Fusion on a roughing operation** (checked on Windows). Finish passes, Revert and the other operation types are tested against a fake Fusion API only, and some CAM parameter names aren't verified on real operations yet. Apply reads every value back and puts an operation back if anything doesn't match, and **Revert** undoes the last Apply. Try it on a copy of a document first. See [Status](#status).
 
 | One operation | All selected |
 |---|---|
@@ -27,12 +27,18 @@ To upgrade, replace the folder, then **Stop** and **Run** the add-in (or restart
 ## Use
 
 1. In **Manufacture**, click **Optimize feeds & speeds** in the **Actions** panel. The panel opens on the right.
-2. Click an operation in the CAM browser. The **Operation** section at the top names what you're optimizing: tool number, operation, strategy, tool Ø, flutes, helix, stickout and setup. **Results** shows the current cut next to the best one inside your limits (feeds, speeds, removal rate, spindle power and torque at the motor, peak force, slope, deflection and, on roughing with a helical ramp, the helix ramp feed), with the removal-rate gain, and **Force over one revolution** graphs both. It re-optimizes whenever you click another operation or change a limit.
-3. **Bulk:** Shift- or Ctrl-click several operations, or click a whole setup, and open **All selected**. Each row shows the pass type, the removal rate now and the best, the gain, and what limits it. Operations the model doesn't cover say why. Click a row to open it.
-4. The first time for each setup, pick the stock **material** and click **Save to setup**. It's saved on the setup.
-5. Check the tool's **helix** and **stickout** under Operation. Fusion tools often lack them; values marked *assumed* are guesses (helix 45°, stickout 1.25 × flute length). Enter them once per tool. The **flute count** comes from the tool library, so make sure the tool is set up correctly there.
-6. Set each operation's **pass**: **Rough**, **Wall finish** or **Floor finish** (see below).
-7. Click **Apply** (or **Apply to N ops** in bulk), then click again within 4 s to confirm. Spindle speed and cutting feed are written and the toolpaths regenerate. Apply then greys out until there's something new to write: change a limit, the pass or the selection. **Revert** puts the last Apply back.
+2. Click an operation in the CAM browser. The **Operation** section at the top names what you're optimizing: tool number, operation, strategy, tool Ø, flutes, helix, stickout and setup. **Results** opens with the removal-rate gain in large type (×2.10; amber when the result is slower than now), then the current cut next to the best one inside your limits: feeds, speeds, removal rate, spindle power and torque at the motor, peak force, slope, deflection and, on roughing with a helical ramp, the helix ramp feed and descent. Short bars beside peak force, force slope and deflection show how much of each limit the optimized cut uses. **Force over one revolution** graphs both cuts. It re-optimizes whenever you click another operation or change a limit.
+3. Read the **verdict** under the table. Its headline names what limits the cut and the gain ("Limited by cutting force. 2.1× faster"). Below it, short lines come in up to three groups, and an empty group is left out:
+   - **Act on this:** the current cut is over a limit, the ramp's chip is thin or rubbing, a ramp deeper than the tool is wide (chip evacuation), a helix narrower than the tool (centre cutting), runout wider than the ramp's chip window, a flute count that disagrees with the tool description, a stepover or chip sitting on its roughing floor.
+   - **Ramp:** the angle, helix diameter, depth per turn, chip and how much faster it descends.
+   - **Assumed:** a guessed helix, stickout, ramp angle or helix diameter, and a material not saved on the setup yet.
+4. **No result** means no cut fits your limits with what you keep fixed. The verdict says what to change: the stepdown that works when there is one ("A stepdown of 6.60 mm or less works"), which limit to raise, or which **Keep** box to untick.
+5. **Bulk:** Shift- or Ctrl-click several operations, or click a whole setup, and open **All selected**. Each row shows the pass type, the removal rate now and the best, the gain, and what limits it. Operations the model doesn't cover say why, and one with no result says which stepdown works. Click a row to open it.
+6. The first time for each setup, pick the stock **material** and click **Save to setup**. It's saved on the setup, and the footer confirms it.
+7. Check the tool's **helix** and **stickout** under Operation. Fusion tools often lack them; values marked *assumed* are guesses (helix 45°, stickout 1.25 × flute length). Enter them once per tool. The **flute count** comes from the tool library, so make sure the tool is set up correctly there. A warning appears when the tool's description states another count.
+8. Set each operation's **pass**: **Rough**, **Wall finish** or **Floor finish** (see below).
+9. Click **Apply** (or **Apply to N ops** in bulk). With nothing to warn about, click again within 4 s to confirm. Otherwise a box above the footer lists what will be overwritten and stays until you press **Confirm** or **Cancel** (see *The confirm step*). Spindle speed and cutting feed are written and the toolpaths regenerate. A box then lists every parameter written, old value → new value.
+10. Apply greys out until there's something new to write: change a limit, the pass or the selection. While it is grey, the footer says why ("Apply is off: Fusion already holds these values"). **Revert** puts the last Apply back.
 
 Tools and geometry are still assigned by hand in Fusion; the add-in only sets feeds, speeds and finishing stock.
 
@@ -42,7 +48,7 @@ Tools and geometry are still assigned by hand in Fusion; the add-in only sets fe
 
 | Pass | Engagement | Deflection limit | Apply also sets |
 |---|---|---|---|
-| **Rough** | as above | Max deflection, if set | nothing else; stock to leave is unchanged |
+| **Rough** | as above | Max tool deflection, if set | nothing else; stock to leave is unchanged |
 | **Wall finish** | fixed: stepover = the radial stock the roughing leaves | Finish deflection (0.01 mm) | stock to leave **0 radial, 0.05 mm axial**: stays off the floor |
 | **Floor finish** | fixed: stepdown = the axial stock the roughing leaves | Finish deflection (0.01 mm) | stock to leave **0.05 mm radial, 0 axial**: stays off the walls |
 
@@ -69,38 +75,82 @@ The operation card shows which preset an operation uses.
 
 Every value is read back after it's written. If Fusion refuses one, or it reads back differently, that operation goes back exactly as it was and the panel says why; the rest still apply. An operation is never half-changed.
 
-A gain below ×1 is shown in amber. It means the current cut is over your limits, so the safe cut is slower.
+A gain below ×1 is shown in amber. It usually means the current cut is over your limits, so the safe cut is slower; the verdict's *Act on this* group names the limits it is over.
+
+### The confirm step
+
+The first click on Apply arms it. When there is something you may have set on purpose, a box above the footer names it per operation and waits for **Confirm** or **Cancel**:
+
+- **Stock to leave** on a finish pass that differs from the finishing rule, or is negative. The box shows the current and the new values and offers **Keep stock to leave**, which writes feeds and speeds only.
+- **Linked parameters.** A parameter driven by a formula or another parameter is named ("Ramp feed is linked to tool_feedPlunge and will become a fixed number").
+- **Flute count.** When the tool description and the tool library disagree, the box says which count the feeds are for.
+- **Widen the ramp helix** (unticked). Offered when an operation's minimum ramp diameter is under the tool diameter, so the tool's centre would cut. Ticked, Apply also writes the helical ramp diameter (2 × Ø, left alone when already that wide) and the minimum ramp diameter (1.25 × Ø), with a ramp feed recalculated for the wider helix.
+
+### After Apply, and Revert
+
+The box lists each operation with every parameter written as old value → new value and the limit that binds. **Copy report** puts the same table on the clipboard as plain text; if the palette refuses the clipboard, the text is shown selected so you can copy it by hand.
+
+**Revert** restores every value the last Apply changed and reads each one back. A value that Fusion refused, or that reads back differently, is named with what it holds now. Revert only works in the document the Apply was made in, and only until the add-in stops.
+
+Successes ("Applied to 3 ops", "Saved limits", "Material saved") appear in the footer. The amber message box is for problems only.
 
 ## Limits
+
+The **Limits** section starts with **Profile** and **Material**, then the two limits you set most, then the **Keep** boxes. Everything else is under **More limits**, grouped as Machine, Cut, Ramp and Finish. Hover a row for the same explanation as below.
 
 | Limit | Default | What it means |
 |---|---|---|
 | Max force | 30 N | Peak tangential force over one revolution (not the average). |
-| Max slope | 2.5 N/° | Steepest rise in force per degree of rotation. It doesn't depend on rpm. Lower means gentler flute entry and less chatter. |
-| Max chip | **auto** | Max chip thickness h<sub>ex</sub>. Blank uses the material table below × tool Ø. |
-| Min chip | **auto** | Average chip h<sub>m</sub> below which the edge rubs. Blank uses the material table. |
-| Max spindle | 24,000 rpm | Under *More limits*, with max stepover, max feed, max deflection, the cutting-speed window, helix if unknown, spindle power and spindle torque. |
-| Max stepover | 40% of Ø | Under *More limits*. The largest stepover the optimizer may choose; it doesn't touch a stepover you keep, or slots. On adaptives it also stays under Fusion's own cap (optimal load + load deviation ≤ 99% of Ø). Without it, generous force limits let the optimizer pick near full-width cuts. |
-| Spindle power | 1.5 kW | Under *More limits*; used when *Limit power* is ticked. Compared at the motor: cutting power ÷ efficiency (default 0.8). Leave margin: about 1.3 kW for a 1.5 kW spindle. |
+| Force rise per degree (chatter) | 2.5 N/° | Steepest rise in force per degree of rotation, shown as *Force slope* in Results. It doesn't depend on rpm. Lower means gentler flute entry and less chatter. |
+| Keep stepover / Keep stepdown | by operation type | Ticked, the optimizer leaves that value alone and Apply doesn't write it. See *What stays fixed*. |
+
+**More limits: Machine**
+
+| Limit | Default | What it means |
+|---|---|---|
+| Max spindle speed | 24,000 rpm | Top speed of your spindle. The optimizer runs as fast as this and the cutting-speed window allow. |
+| Spindle power | 1.5 kW | Used when *Limit spindle power* is ticked. Compared at the motor: cutting power ÷ efficiency. Leave margin: about 1.3 kW for a 1.5 kW spindle. |
 | Max spindle torque | 0.6 N·m | Motor torque the spindle can deliver (cutting torque ÷ efficiency). A VFD spindle has constant torque up to rated speed, so this is the real ceiling whenever a cut runs below max rpm. Blank turns it off. |
+| Spindle efficiency | 0.8 | Share of the motor's power and torque that reaches the cut. |
+| Limit spindle power | off | Ticked, the cut may not need more than *Spindle power* at the motor. |
 | Max feed | none | **Set this** to what your machine can really do. With thin stepovers the model allows very high feeds, and the panel warns you when that happens. |
-| Max deflection | none | Tool deflection at the peak force (see below). |
-| Feed reached | none | Share of the programmed feed your machine really reaches on adaptive paths (acceleration and jerk slow every arc). The min chip must hold at that feed, so the cut doesn't rub where the machine slows down. Blank = full feed. |
-| Max ramp angle | 3° when blank | Steepest helical ramp angle you allow (check your tool maker; 2–3° is common in aluminium). The panel tries angles from 0.5° up to it and keeps the fastest descent inside your limits. |
-| Min ramp chip | half the max chip when blank | Thinnest chip (feed per tooth) a helical ramp may take. Thinner chips rub, heat aluminium and weld it to the flutes. |
-| Runout (TIR) | none | Runout of the tool in the collet, in mm. One tooth cuts that much more per tooth and one that much less, so the max chip must hold at f<sub>z</sub> + TIR and the min chip at f<sub>z</sub> − TIR. Blank = ignored. |
-| Machine stiffness | none | Stiffness of the machine at the tool, in N/µm. Deflection becomes tool deflection + force ÷ stiffness. Blank = the tool only. |
 | Max acceleration | none | X/Y acceleration limit, in mm/s². A helical ramp of centre diameter D<sub>h</sub> is fed no faster than √(a·D<sub>h</sub>/2), and a helix too tight to keep *Min ramp chip* at that feed is skipped. Blank = no cap. |
+| Machine stiffness | none | Stiffness of the machine at the tool, in N/µm. Deflection becomes tool deflection + force ÷ stiffness. Blank = the tool only. |
+| Tool runout (TIR) | none | Runout of the tool in the collet, in mm. One tooth cuts that much more per tooth and one that much less, so the max chip must hold at f<sub>z</sub> + TIR and the min chip at f<sub>z</sub> − TIR. Blank = ignored. |
+| Feed actually reached | none | Share of the programmed feed your machine really reaches on adaptive paths (acceleration and jerk slow every arc). The min chip must hold at that feed, so the cut doesn't rub where the machine slows down. Blank = full feed. |
+
+**More limits: Cut**
+
+| Limit | Default | What it means |
+|---|---|---|
+| Max stepover | 40% of Ø | The largest stepover the optimizer may choose; it doesn't touch a stepover you keep, or slots. On adaptives it also stays under Fusion's own cap (optimal load + load deviation ≤ 99% of Ø). Without it, generous force limits let the optimizer pick near full-width cuts. |
+| Max tool deflection | none | Tool deflection at the peak force (see *How it works*). |
+| Min / Max cutting speed | none | The cutting (surface) speed window at the tool's edge, in m/min. The max caps the rpm on large tools. |
+| Min chip thickness | **auto** | Average chip h<sub>m</sub> below which the edge rubs. Blank uses the material table below; the value in use is shown in grey. |
+| Max chip thickness | **auto** | Max chip thickness h<sub>ex</sub>. Blank uses the material table below × tool Ø; the value in use is shown in grey. |
+| Helix angle if unknown | 45° | Used for a tool with no helix angle in Fusion and none typed on the card. It moves the force peak and the force rise, so enter the real angle per tool. |
 | Min rough stepover | 5% of Ø when blank | Smallest stepover a roughing pass may be given. When force binds, the optimizer takes depth off instead of going thinner. Not applied to a stepover you keep. 0 = off. |
 | Min rough chip | 40% of max chip when blank | Thinnest chip (h<sub>ex</sub>) a roughing pass may take. When force binds, the optimizer takes depth off instead. 0 = off. |
-| Finish deflection | 0.01 mm | Deflection limit for wall and floor finish passes (the tighter of this and Max deflection wins). |
+
+**More limits: Ramp**
+
+| Limit | Default | What it means |
+|---|---|---|
+| Max ramp angle | 3° when blank | Steepest helical ramp angle you allow (check your tool maker; 2–3° is common in aluminium). The panel tries angles from 0.5° up to it and keeps the fastest descent inside your limits. |
+| Min ramp chip | half the max chip when blank | Thinnest chip (feed per tooth) a helical ramp may take. Thinner chips rub, heat aluminium and weld it to the flutes. |
+
+**More limits: Finish**
+
+| Limit | Default | What it means |
+|---|---|---|
+| Finish deflection | 0.01 mm | Deflection limit for wall and floor finish passes (the tighter of this and Max tool deflection wins). |
 | Finish clearance | 0.05 mm | Stock a wall finish leaves on the floor, and a floor finish leaves on the walls. |
 
-Your working limits are saved automatically. Save named sets (per machine, material or tool) under **More limits → Profile**.
+Your working limits are saved automatically. Save named sets (per machine, material or tool) with **Profile → Save as** at the top of Limits.
 
 ### Chip thickness by material
 
-Used when **Max chip** / **Min chip** are blank. For solid carbide end mills, max chip is a fraction of tool diameter. These are typical starting values from vendor chip-load charts, not a standard; check your tool maker's chart. For aluminium, 0.008 × D matches the common chart: 0.001" per tooth at 1/8" up to 0.004" at 1/2" ([Penn feeds and speeds guide](https://medesign.seas.upenn.edu/index.php/Guides/FeedsAndSpeeds)). Harder materials scale down in line with charts such as [Harvey Tool's](https://harveytool.com/resources/general-machining-guidelines) and [Amana's](https://www.amanatool.com/pub/media/productattachments/AlTiN-Mini-End-Mills-Speed-Chart-v4.pdf). Min chip is the typical rubbing threshold. It's higher for stainless and superalloys, which work-harden when the edge rubs.
+Used when **Max chip thickness** / **Min chip thickness** are blank. For solid carbide end mills, max chip is a fraction of tool diameter. These are typical starting values from vendor chip-load charts, not a standard; check your tool maker's chart. For aluminium, 0.008 × D matches the common chart: 0.001" per tooth at 1/8" up to 0.004" at 1/2" ([Penn feeds and speeds guide](https://medesign.seas.upenn.edu/index.php/Guides/FeedsAndSpeeds)). Harder materials scale down in line with charts such as [Harvey Tool's](https://harveytool.com/resources/general-machining-guidelines) and [Amana's](https://www.amanatool.com/pub/media/productattachments/AlTiN-Mini-End-Mills-Speed-Chart-v4.pdf). Min chip is the typical rubbing threshold. It's higher for stainless and superalloys, which work-harden when the edge rubs.
 
 | Material | k<sub>c1</sub> (N/mm²) | m<sub>c</sub> | Max chip | 1/4" tool | Min chip |
 |---|---|---|---|---|---|
@@ -163,8 +213,8 @@ The model is Sandvik Coromant's specific-cutting-force model, shared with [djr_c
 |---|---|
 | Checked in Fusion (Windows) | The toolbar button and the panel load (v0.3), and the v0.5 panel shows a tool's flute count from the tool library. Reading a real 3D Adaptive roughing operation, and Apply on it in v0.4.1: spindle speed, feed and stepover were written, read back and the toolpath regenerated. |
 | Parameter names | **Verified** against a dump of 28 real operations (Fusion 2706): adaptive, 2D adaptive, contour, pocket, face, bore, chamfer. See [docs/cam_params](docs/cam_params/README.md) for every name and unit the add-in uses. No slot operation has been dumped yet. |
-| Verified by tests | The model and optimizer against the Sandvik and HSM reference cuts (15 Node tests). 58 Python tests, including payloads built from the real dump, against a fake Fusion API: reading operations, expanding setups, skipping unsupported operations, storing the material, limit profiles, and no crash with no document, no CAM data or nothing selected. For Apply, they also cover the write plan for each pass type, read-back checks, rollback when Fusion refuses a value or a parameter is locked, partial bulk applies, and Revert. The panel itself (pass defaults, finish engagement, the two-click Apply, the payload sent to Fusion, Revert, bulk) is driven by a fake Fusion bridge in headless Chrome. |
-| Not run in Fusion yet | Writing (as opposed to reading) the finish stock, ramp feed and ramp rpm; tool presets (the API calls are from Autodesk's reference: `Tool.presets.add`, `DocumentToolLibrary.update`, `Operation.toolPreset`, `ToolLibraries.updateToolLibrary`); Revert; bulk Apply; the v0.5.1 panel background fix (#6). Every write is read back, and an operation that doesn't match is put back as it was. |
+| Verified by tests | The model and optimizer against the Sandvik and HSM reference cuts and the helical-ramp helpers (30 Node tests: 18 for the model, 12 for the ramp). 73 Python tests, including payloads built from the real dump, against a fake Fusion API: reading operations, expanding setups, skipping unsupported operations, storing the material, limit profiles, and no crash with no document, no CAM data or nothing selected. For Apply, they also cover the write plan for each pass type, read-back checks, rollback when Fusion refuses a value or a parameter is locked, partial bulk applies, and Revert. The panel itself is driven by a fake Fusion bridge in headless Chrome (`tests/panel_apply_check.py`, 22 checks, run by hand): the confirm box, the payload sent to Fusion, the written report and Copy report, Revert, bulk, the flute warning and single-depth operations. |
+| Not run in Fusion yet | Writing (as opposed to reading) the finish stock, ramp feed and ramp rpm; tool presets (the API calls are from Autodesk's reference: `Tool.presets.add`, `DocumentToolLibrary.update`, `Operation.toolPreset`, `ToolLibraries.updateToolLibrary`); Revert and its read-back; bulk Apply; the confirm box's options (Keep stock to leave, widening the ramp helix); the v0.5.1 panel background fix (#6). Every write is read back, and an operation that doesn't match is put back as it was. |
 
 **After a Fusion update, or for a strategy not dumped yet:** run the `djr_dump_cam_params` script from the release (Scripts tab → **+** → the unzipped folder → **Run**) and add its output to `docs/cam_params/`.
 
@@ -175,18 +225,19 @@ The model is Sandvik Coromant's specific-cutting-force model, shared with [djr_c
 
 ## Development
 
-`web/panel.html` is the panel and lives here. `web/optimizer.js` is a copy from [jayem1427/cutcalculator](https://github.com/jayem1427/cutcalculator), the one source for the model; change it there, then copy it in.
+`web/panel.html` is the panel and lives here. `web/optimizer.js` is shared with [jayem1427/cutcalculator](https://github.com/jayem1427/cutcalculator), which is meant to be the one source for the model. Right now the copy here is ahead: it is at `VERSION` 1.2.0 with the roughing floors, runout and the pocket and contour rules, and cutcalculator does not have those yet. Port them to cutcalculator before running `tools/sync_web.py`, or the sync overwrites them. Until then `tools/sync_web.py --check` and the `WebCopy::test_in_sync_with_calculator` test report a difference.
 
 ```bash
 python tools/sync_web.py            # copy optimizer.js from ../cutcalculator
 python -m pytest                    # add-in tests (stdlib unittest; pytest optional)
-node --test tests/web_optimizer.test.js
+node --test tests/web_optimizer.test.js tests/web_ramp.test.js
+python tests/panel_apply_check.py   # the panel in headless Chrome (needs Playwright)
 python tools/build_release.py       # dist/djr_cutoptimizer-vX.Y.Z.zip
 ```
 
-To release, bump `"version"` in `djr_cutoptimizer.manifest` and `PLUGIN_VERSION` in `config.py`, then add a `## vX.Y.Z — date` section to `CHANGELOG.md`. Push to `main` and push a tag `vX.Y.Z`. The Release workflow runs the tests, builds both zips and publishes the release.
+To release, bump `"version"` in `djr_cutoptimizer.manifest`, `PLUGIN_VERSION` in `config.py` and `const VERSION` in `web/panel.html`, then add a `## vX.Y.Z — date` section to `CHANGELOG.md`. Push to `main` and push a tag `vX.Y.Z`. The Release workflow runs the tests, builds both zips and publishes the release.
 
-The images in `docs/images/` are renderings of `web/panel.html` in headless Chrome, at 460 × 820 in dark mode, with a fake Fusion bridge feeding sample operations.
+The images in `docs/images/` are renderings of `web/panel.html` in headless Chrome, at 460 × 820 in dark mode, with a fake Fusion bridge feeding sample operations. They predate the current Results layout (large gain, limit bars, grouped verdict) and the grouped *More limits*.
 
 ## Credits and license
 
