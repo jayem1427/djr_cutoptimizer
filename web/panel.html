@@ -377,7 +377,7 @@ const MATERIALS = {
 };
 const E_CARBIDE = 600000;   // N/mm², solid carbide (same as the calculator)
 const DEFAULT_MAT = "Aluminium (wrought)";
-const VERSION = "0.8.0";
+const VERSION = "0.9.0";
 const LIMIT_FIELDS = ["Fmax","slopeMax","hexMax","hmMin","nmax","aePct","vfmax","deflMax","vcMin","vcMax","helixDefault","pmax","tmax","eta","deflFinish","clearance","feedReach","rampMax","rampChipMin","tir","stiffness","accelMax","roughAeMin","roughChipMin"];
 const DEFAULT_LIMITS = { Fmax:30, slopeMax:2.5, hexMax:"", hmMin:"", nmax:24000, aePct:40, vfmax:"", deflMax:"", vcMin:"", vcMax:"", helixDefault:45, pmax:1.5, tmax:0.6, eta:0.8,
   deflFinish:0.01, clearance:0.05, feedReach:"", rampMax:"", rampChipMin:"", tir:"", stiffness:"", accelMax:"", roughAeMin:"", roughChipMin:"" };
@@ -551,6 +551,7 @@ function geomOverride(p){ return overrides["geom:" + opKey(p)] || {}; }
    leaves it on the walls. */
 const PASS_LABEL = { rough:"Rough", wall:"Wall finish", floor:"Floor finish" };
 function defaultPass(p){
+  if(p.kind === "bore") return "rough";
   const n = (p.operation || "").toLowerCase();
   if(/rough/.test(n)) return "rough";
   if(/floor|bottom/.test(n)) return "floor";
@@ -558,7 +559,7 @@ function defaultPass(p){
   if(/finish|\bfin\b/.test(n)) return p.kind === "pocket" || p.kind === "face" ? "floor" : "wall";
   return p.kind === "contour" ? "wall" : "rough";
 }
-function passFor(p){ const o = overrides["pass:" + opKey(p)]; return PASS_LABEL[o] ? o : defaultPass(p); }
+function passFor(p){ const o = overrides["pass:" + opKey(p)]; return p.kind !== "bore" && PASS_LABEL[o] ? o : defaultPass(p); }
 function isFinish(p){ return passFor(p) !== "rough"; }
 function setPass(p, v){
   if(v === defaultPass(p)) delete overrides["pass:" + opKey(p)]; else overrides["pass:" + opKey(p)] = v;
@@ -592,6 +593,7 @@ function keeps(p){
 }
 
 function currentCut(p, L){
+  if(p.kind === "bore") return currentBore(p, L);
   const t = toolOf(p, L), { ae, ap } = currentGeom(p), n = p.op.n;
   let fz = p.op.fz;
   if(!(fz > 0) && p.op.vf > 0 && n > 0) fz = p.op.vf / (n * t.z);
@@ -640,22 +642,30 @@ function rampAt(t, Lo, dias, angle){
   }
   return out;
 }
-function rampCut(p, L, best){
-  if(!p.ramp || !p.rampSrc || !p.rampSrc.vf || isFinish(p) || p.kind === "slot" || !best) return null;
-  const type = String(p.ramp.type || "").toLowerCase();
-  if(type && !/heli/.test(type)) return { skip: `the ramp type is “${p.ramp.type}”; only helical ramps are modelled` };
-  const t = toolOf(p, L), gm = rampGeom(p), dias = RampPlan.diameters(gm.dia, gm.minDia);
-  const Lo = Object.assign({}, effLimits(p, L), { nmax: best.n });
+/* The limits a helix (an entry ramp or a bore) is optimized inside: the min ramp chip, runout,
+   acceleration. nmax caps the rpm (a ramp runs at the cutting rpm). { t, Lo, chipMin, runoutTight } or { skip }. */
+function rampLimits(p, L, nmax){
+  const t = toolOf(p, L), Lo = Object.assign({}, effLimits(p, L), nmax > 0 ? { nmax } : {});
   let chipMin = RampPlan.minRampChip(Lo.hexMax, L.rampChipMin), runoutTight = false;
   /* Runout wider than the chip window: keep the thick tooth at the max chip and let the thin tooth
      fall under the min ramp chip, since leaving a slow ramp in place is worse. */
   if(Lo.tir > 0 && Lo.hexMax - 2 * Lo.tir < chipMin && Lo.hexMax - 2 * Lo.tir > 0){ chipMin = Lo.hexMax - 2 * Lo.tir; runoutTight = true; }
-  /* The ramp is a full-width slot: average chip = 2/π of the thickest chip (the feed per tooth). */
+  /* The helix is a full-width slot: average chip = 2/π of the thickest chip (the feed per tooth). */
   Lo.hmMin = Math.max(Lo.hmMinBase || 0, (chipMin || 0) * CutOpt.hmPerFz(t.D, t.D));
   /* With runout one tooth cuts that much less, so the feed has to clear the min ramp chip by it. */
   Lo.rampChipFloor = (chipMin || 0) + (Lo.tir || 0);
   if(L.accelMax > 0) Lo.accelMax = L.accelMax;
   if(Lo.tir > 0 && Lo.hexMax - Lo.tir < Lo.rampChipFloor) return { skip: `with ${g(Lo.tir,2)} mm of runout no feed keeps every tooth between the min ramp chip (${g(chipMin,2)} mm) and the max chip (${g(Lo.hexMax,2)} mm)` };
+  return { t, Lo, chipMin, runoutTight };
+}
+function rampCut(p, L, best){
+  if(!p.ramp || !p.rampSrc || !p.rampSrc.vf || isFinish(p) || p.kind === "slot" || !best) return null;
+  const type = String(p.ramp.type || "").toLowerCase();
+  if(type && !/heli/.test(type)) return { skip: `the ramp type is “${p.ramp.type}”; only helical ramps are modelled` };
+  const gm = rampGeom(p), dias = RampPlan.diameters(gm.dia, gm.minDia);
+  const rl = rampLimits(p, L, best.n);
+  if(rl.skip) return rl;
+  const { t, Lo, chipMin, runoutTight } = rl;
   const canAngle = !!(p.rampSrc.angle && !gm.assumedAngle);
   let skip = null;
   const pick = RampPlan.chooseAngle(gm.angle, canAngle ? (L.rampMax > 0 ? L.rampMax : "") : null, a => {
@@ -688,7 +698,63 @@ function currentRamp(p, L){
   return out;
 }
 
+/* Bore: Fusion cuts the hole as one helix down to the bottom, at the cutting feed and rpm. The tool
+   centre runs on a helix of Ø hole − D (less twice the radial stock to leave) at the bore's angle,
+   cutting full width, so it is the helical ramp's slot model: the same limits, min ramp chip, max
+   ramp angle and half-D lap cap. Always a roughing pass; a finishing pass ticked in Fusion runs at
+   the same feed. Removal rate = descent × the hole's area (an annulus once the hole is over 2 D).
+   Fusion's 2° is assumed, and not written, when Use Ramp Angle is off. */
+const BORE_ANGLE_DEFAULT = 2;
+function boreGeom(p){
+  const b = p.bore || {}, D = p.tool.D, o = geomOverride(p);
+  const typed = isFinite(o.hole) && o.hole > 0, holeIn = typed ? o.hole : b.hole;
+  const angle = b.angle > 0 && b.angle < 45 ? b.angle : null, stock = b.stock > 0 ? b.stock : 0;
+  const hole = holeIn > 0 ? holeIn - 2 * stock : NaN;
+  return { hole, holeIn, typed, dia: hole - D, angle: angle || BORE_ANGLE_DEFAULT, assumedAngle: !angle, stock };
+}
+function boreQ(vf, angle, hole, D){
+  const core = Math.max(0, hole - 2 * D);
+  return RampPlan.descent(vf, angle) * Math.PI / 4 * (hole * hole - core * core) / 1000;
+}
+function currentBore(p, L){
+  const t = toolOf(p, L), gm = boreGeom(p), n = p.op.n, vf = p.op.vf;
+  const fz = RampPlan.rampFz(vf, n, t.z);
+  if(!(gm.dia > 0.01) || !isFinite(fz)) return null;
+  const pitch = RampPlan.pitch(gm.dia, gm.angle);
+  const c = CutOpt.describe(CutOpt.normTool(t), n, t.D, Math.max(pitch, 0.01), fz, STEP);
+  c.Q = boreQ(vf, gm.angle, gm.hole, t.D); c.descent = RampPlan.descent(vf, gm.angle); c.pitch = pitch;
+  c.defl = deflection(c.peak, t.D, stickoutFor(p).so);
+  return c;
+}
+function optimizeBore(p, L){
+  const gm = boreGeom(p), D = p.tool.D;
+  if(!(gm.hole > 0)) return { ok:false, plain:true, reason:"Hole diameter unknown. Enter it on the card (hole Ø)." };
+  if(!(gm.dia > 0.01)) return { ok:false, plain:true, reason:`The Ø ${g(gm.hole,3)} mm hole${gm.stock ? " (less the stock to leave)" : ""} is no wider than the Ø ${g(D,3)} mm tool: there is no helix to optimize.` };
+  const rl = rampLimits(p, L);
+  if(rl.skip) return { ok:false, plain:true, reason:`No bore feed fits: ${rl.skip}.` };
+  const { t, Lo } = rl, canAngle = !!(p.bore.angleSrc && !gm.assumedAngle);
+  let skip = null;
+  const pick = RampPlan.chooseAngle(gm.angle, canAngle ? (L.rampMax > 0 ? L.rampMax : "") : null, a => {
+    const r = rampAt(t, Lo, [gm.dia], a);
+    if(!r || r.skip){ skip = skip || (r && r.skip); return null; }
+    return { vf: r.vf, raw: r };
+  });
+  if(!pick){
+    const why = String(skip || "no feed fits your limits").replace(/ A stepdown of .*$/, "").replace(/\.$/, "");
+    return { ok:false, plain:true, reason:`No bore feed fits at ${canAngle ? "any angle up to your Max ramp angle" : g(gm.angle,2) + "°"}: ${why}.` +
+      (canAngle ? " Relax the binding limit." : " A shallower angle in Fusion, or a relaxed limit, would help.") };
+  }
+  const r = pick.result.raw, b = Object.assign({}, r.edge);
+  b.vf = pick.vf; b.ae = D; b.ap = r.pitch; b.pitch = r.pitch; b.angle = pick.angle; b.descent = pick.descent;
+  b.Q = boreQ(b.vf, pick.angle, gm.hole, D); b.chip = RampPlan.rampFz(b.vf, b.n, t.z);
+  b.bindLabel = r.accel ? "max acceleration round the helix" : limitName(r.edge.bind, Lo);
+  b.defl = deflection(b.peak, D, stickoutFor(p).so);
+  return { ok:true, best:b, bore:{ gm, canAngle, chipMin: rl.chipMin, runoutTight: rl.runoutTight,
+    angleChanged: Math.abs(pick.angle - gm.angle) > 1e-6 } };
+}
+
 function optimizeOp(p, L, bulk){
+  if(p.kind === "bore") return optimizeBore(p, L);
   const t = toolOf(p, L), { ae, ap } = currentGeom(p);
   const k = keeps(p), fin = isFinish(p);
   const opts = { apMax: t.fluteLen || undefined, kind: p.kind, rough: !fin,
@@ -724,7 +790,8 @@ function applyKeepDefaults(){
   const p = ops[idx], d = (p && p.ok && KEEP_DEFAULT[p.kind]) || { ae:false, ap:false };
   const fin = !!(p && p.ok && isFinish(p));
   $("keepAe").checked = fin || d.ae; $("keepAp").checked = fin || d.ap;
-  $("keepAe").disabled = fin || !!(p && p.kind === "slot"); $("keepAp").disabled = fin;
+  const bore = !!(p && p.kind === "bore");          // a bore has no stepover or stepdown to keep
+  $("keepAe").disabled = fin || bore || !!(p && p.kind === "slot"); $("keepAp").disabled = fin || bore;
 }
 
 /* Short limit names for the bulk table's narrow column. */
@@ -825,7 +892,7 @@ function renderCard(){
   const many = ops.length > 1;
   $("nav").classList.toggle("hidden", !many || mode !== "one");
   $("navpos").textContent = many ? `${idx+1}/${ops.length}` : "";
-  const showPass = !!(p && p.ok && mode === "one");
+  const showPass = !!(p && p.ok && mode === "one" && p.kind !== "bore");
   $("passrow").classList.toggle("hidden", !showPass);
   if(showPass){
     const ps = passFor(p), c = String(+clearanceOf(readLimits()).toFixed(3));
@@ -863,6 +930,7 @@ function renderCard(){
     `<span>flutes <input id="zin" class="num" value="${fl.z ?? ""}" inputmode="numeric" aria-label="Number of flutes">${flWarn}</span>` +
     `<span>helix <input id="helix" class="num" value="${h.helix}" inputmode="decimal" aria-label="Helix angle">°${h.assumed ? ' <span class="assumed" title="This tool has no helix angle in Fusion">assumed</span>' : ""}</span>` +
     `<span>stickout <input id="so" class="num" value="${+g(so.so,3).replace(/,/g,"")}" inputmode="decimal" aria-label="Tool stickout">mm${so.assumed ? ' <span class="assumed" title="Not read from the tool: assumed 1.25 × flute length">assumed</span>' : ""}</span>` +
+    (p.kind === "bore" ? (() => { const bg = boreGeom(p); return `<span title="The hole diameter Fusion reports for the selected hole (Hole Top Diameter). Type another to override it for this operation.">hole Ø <input id="holein" class="num" value="${bg.holeIn > 0 ? +g(bg.holeIn,4).replace(/,/g,"") : ""}" inputmode="decimal" aria-label="Hole diameter">mm${bg.typed ? ' <span class="assumed">typed</span>' : !(p.bore.hole > 0) ? ' <span class="warn">not read: enter it</span>' : ""}</span>`; })() : "") +
     `<span>Setup <b>${esc(p.setup)}</b></span>` +
     (p.preset ? `<span title="The tool preset this operation uses">preset <b>${esc(p.preset)}</b></span>` : "") +
     (p.toolDesc ? `<span title="${esc(p.toolDesc)}">${esc(p.toolDesc.length > 28 ? p.toolDesc.slice(0,27) + "…" : p.toolDesc)}</span>` : "");
@@ -875,6 +943,11 @@ function renderCard(){
     const v = Math.round(parseFloat(e.target.value));
     if(isFinite(v) && v >= 1 && v <= 16 && v !== p.tool.z) overrides["z:" + toolKey(p)] = v; else delete overrides["z:" + toolKey(p)];
     saveWorking(); results = {}; renderCard(); schedule();
+  });
+  if($("holein")) $("holein").addEventListener("change", e => {
+    const o = overrides["geom:" + opKey(p)] || (overrides["geom:" + opKey(p)] = {}), v = parseFloat(e.target.value);
+    o.hole = isFinite(v) && v > 0 && !(p.bore.hole > 0 && Math.abs(v - p.bore.hole) < 1e-6) ? v : undefined;
+    saveWorking(); delete results[opKey(p)]; renderCard(); schedule();
   });
   $("so").addEventListener("change", e => {
     const v = parseFloat(e.target.value);
@@ -911,7 +984,9 @@ function renderOne(){
   const eta = L.eta > 0 && L.eta <= 1 ? L.eta : 1, kw = r => r && isFinite(r.Pc) ? r.Pc / eta : NaN; $("verdict").textContent = "";
   ["b_f","b_s","b_d"].forEach(i => { $(i).style.width = "0"; $(i).parentNode.classList.add("hidden"); });
   if(!p || !p.ok){ $("c_ae").value = ""; $("c_ap").value = ""; drawCurve(null, null, L); return; }
-  const geo = currentGeom(p);
+  const geo = currentGeom(p), bore = p.kind === "bore";
+  ["c_ae","c_ap"].forEach(i => { $(i).readOnly = bore; $(i).title = bore ? "A bore cuts full width; its depth per turn is the helix pitch, set by the hole and the angle." : ""; });
+  if(bore){ const bg = boreGeom(p); geo.ae = p.tool.D; geo.ap = bg.dia > 0 ? RampPlan.pitch(bg.dia, bg.angle) : NaN; }
   if(document.activeElement !== $("c_ae")) $("c_ae").value = geo.ae > 0 ? +g(geo.ae, 4).replace(/,/g,"") : "";
   if(document.activeElement !== $("c_ap")) $("c_ap").value = geo.ap > 0 ? +g(geo.ap, 4).replace(/,/g,"") : "";
   const R = results[opKey(p)] || {}, cur = R.cur, opt = R.opt;
@@ -969,6 +1044,19 @@ function renderOne(){
       act.push(`Chip is at its ${g(fl.hexMin,2)} mm roughing floor.${deeper}`);
     const fm = fluteMismatch(p);
     if(fm) act.push(`Flute count: the tool library says ${fm.stored}, the description says ${fm.described}. Using ${flutesFor(p).z}. Type the real count on the card.`);
+    const ob = opt.bore;
+    if(ob){
+      const gm = ob.gm;
+      rampL.push(`${g(b.angle,2)}° on a Ø ${g(gm.dia,3)} mm helix (Ø ${g(gm.hole,3)} mm hole${gm.stock ? `, ${g(gm.stock,2)} mm stock left` : ""}), ${g(b.pitch,2)} mm down per turn, cut as a slot that deep.`);
+      if(ob.angleChanged) rampL.push(`Angle ${g(gm.angle,2)}° → <b>${g(b.angle,2)}°</b> (${b.angle < gm.angle ? "inside your Max ramp angle and limits" : "the fastest descent inside your limits"}).`);
+      rampL.push(`Chip ${g(b.chip,2)} mm (min ${g(ob.chipMin,2)}). Descends ${f(b.descent,0)} mm/min.`);
+      if(p.bore.finishing) rampL.push(`Fusion’s finishing pass${p.bore.finishStepover > 0 ? ` (${g(p.bore.finishStepover,2)} mm)` : ""} runs at this feed and rpm.`);
+      if(ob.runoutTight) act.push("With your runout the thinnest tooth falls under the min ramp chip. Less runout is the only fix.");
+      if(cur && cur.fz < ob.chipMin * 0.995) act.push(`The current chip is ${g(cur.fz,2)} mm, under the ${g(ob.chipMin,2)} mm min ramp chip. Thin chips heat aluminium and weld it to the flutes.`);
+      if(gm.dia < p.tool.D - 1e-9) act.push(`<b>Centre cutting:</b> the Ø ${g(gm.dia,3)} mm helix is narrower than the tool, so the tool’s centre cuts at almost no surface speed, where aluminium welds first. A tool under half the hole diameter, or a predrilled hole, avoids it.`);
+      if(gm.assumedAngle) assumed.push(`Angle ${g(gm.angle,2)}°: Use Ramp Angle is off in Fusion, so the bore runs on a pitch. Apply won’t change it.`);
+      else if(!p.bore.angleSrc) assumed.push("The angle is greyed out in Fusion, so Apply won’t change it.");
+    }
     const rp = R.ramp;
     if(rp && rp.vf > 0){
       setCell("o_rf", f(rp.vf, 0)); if(isFinite(rp.descent)) setCell("o_rd", rp.descent, 2);
@@ -989,7 +1077,7 @@ function renderOne(){
     if(hx.assumed) assumed.push(`Helix ${g(hx.helix,3)}°. It moves the force peak${L.slopeMax ? " and the force rise limit" : ""}: enter the real angle on the card.`);
     if(stickoutFor(p).assumed && dl) assumed.push(`Stickout ${g(stickoutFor(p).so,3)} mm. It sets the deflection: enter the real one on the card.`);
     if(!MATERIALS[p.material]) assumed.push(`Material ${esc(materialFor(p))}: not saved on the setup yet.`);
-    $("verdict").innerHTML = verdictHtml(`Limited by <b>${esc(b.bindLabel)}</b>.${gainTxt}`, notes, [["Act on this", act, "act"], ["Ramp", rampL], ["Assumed", assumed]]);
+    $("verdict").innerHTML = verdictHtml(`Limited by <b>${esc(b.bindLabel)}</b>.${gainTxt}`, notes, [["Act on this", act, "act"], [bore ? "Bore" : "Ramp", rampL], ["Assumed", assumed]]);
   } else if(opt){
     $("verdict").innerHTML = opt.plain ? esc(opt.reason) : failHtml(p, opt, L);
   }
@@ -1006,7 +1094,7 @@ function renderAll(){
     const ncell = `<td class="l name" title="${esc(p.operation)} — ${esc(p.setup)}">${esc(p.operation)}</td>`;
     if(!p.ok){ tr.className = "skip"; tr.innerHTML = tcell + ncell + `<td colspan="5" class="l why">${esc(p.reason)}</td>`; tb.appendChild(tr); return; }
     const ps = passFor(p);
-    const pcell = `<td class="l"><select data-i="${i}" aria-label="Pass for ${esc(p.operation)}" class="${ps !== "rough" ? "fin" : ""}">` +
+    const pcell = p.kind === "bore" ? `<td class="l" title="A bore is always optimized as roughing">Bore</td>` : `<td class="l"><select data-i="${i}" aria-label="Pass for ${esc(p.operation)}" class="${ps !== "rough" ? "fin" : ""}">` +
       Object.keys(PASS_LABEL).map(k => `<option value="${k}"${k === ps ? " selected" : ""}>${k === "rough" ? "Rough" : k === "wall" ? "Walls" : "Floors"}</option>`).join("") + `</select></td>`;
     if(!R){ pending++; tr.className = "skip"; tr.innerHTML = tcell + ncell + pcell + `<td colspan="4" class="l">…</td>`; tb.appendChild(tr); return; }
     const opt = R.opt, cur = R.cur;
@@ -1095,6 +1183,7 @@ function pending(p, o){
   if(it.rampVf !== undefined && !same(Math.floor(it.rampVf), rr.vf, 0.5)) return true;
   if(it.rampN !== undefined && !same(Math.floor(it.rampN), rr.n, 0.5)) return true;
   if(it.rampAngle !== undefined && !same(Math.round(it.rampAngle * 1e3) / 1e3, rr.angle, 1e-3)) return true;
+  if(it.boreAngle !== undefined && !same(Math.round(it.boreAngle * 1e3) / 1e3, (p.bore || {}).angle, 1e-3)) return true;
   if(it.pass !== "rough" && !it.keepStock){
     const c = clearanceOf(readLimits()), want = it.pass === "wall" ? [0, c] : [c, 0], s = p.stock || {};
     if(!same(want[0], s.radial, 1e-4) || !same(want[1], s.axial, 1e-4)) return true;
@@ -1111,6 +1200,11 @@ function applyItem(p, o){
   if(o.widen){ const w = widenPlan(p), rw = w ? widenedRamp(p, w) : null; if(rw && rw.vf > 0){ rp = rw; it.widenRamp = true; } }
   if(ps === "rough" && rp && rp.vf > 0){ it.rampVf = rp.vf; if(p.rampSrc && p.rampSrc.n) it.rampN = rp.n;
     if(rp.angleChanged && p.rampSrc && p.rampSrc.angle) it.rampAngle = rp.angle; }
+  if(p.kind === "bore"){
+    const ob = results[opKey(p)].opt.bore;
+    if(ob && ob.angleChanged && ob.canAngle) it.boreAngle = b.angle;
+    return it;
+  }
   if(ps === "rough"){
     /* A depth or width typed under Current only describes the cut when Fusion has no parameter
        for it (single depth, single pass): there is nothing to write then. */
@@ -1140,6 +1234,7 @@ function itemWrites(p, it){
   if(it.rampVf !== undefined) add("ramp feed", r.vf);
   if(it.rampN !== undefined) add("ramp spindle speed", r.n);
   if(it.rampAngle !== undefined) add("ramp angle", r.angle);
+  if(it.boreAngle !== undefined) add("bore ramp angle", (p.bore || {}).angleSrc);
   if(it.widenRamp){ const w = widenPlan(p); if(w && w.dia !== null) add("ramp helix diameter", d.dia); add("minimum ramp diameter", d.minDia); }
   if(it.pass !== "rough" && !it.keepStock){ add("radial stock to leave", k.radial); add("axial stock to leave", k.axial); }
   return out;
@@ -1183,7 +1278,7 @@ function confirmHtml(){
 /* Names for the Fusion parameters Apply writes, as Fusion's operation dialog labels them. */
 const PARAM_LABEL = { tool_spindleSpeed:"Spindle speed", tool_feedCutting:"Cutting feed", optimalLoad:"Optimal load", stepover:"Stepover",
   maximumStepover:"Maximum stepover", maximumStepdown:"Maximum stepdown", stepdown:"Stepdown", tool_feedRamp:"Ramp feed",
-  tool_rampSpindleSpeed:"Ramp spindle speed", rampAngle:"Ramp angle", helicalRampDiameter:"Helical ramp diameter",
+  tool_rampSpindleSpeed:"Ramp spindle speed", rampAngle:"Ramp angle", plungeAngle:"Bore ramp angle", helicalRampDiameter:"Helical ramp diameter",
   minimumRampDiameter:"Minimum ramp diameter", useStockToLeave:"Stock to leave", stockToLeave:"Radial stock to leave",
   verticalStockToLeave:"Axial stock to leave" };
 /* One written parameter as "old -> new" text; an old expression in other units or a formula also gets its value. */
@@ -1315,7 +1410,7 @@ function onApply(){
    tool start from it. The name is filled in from material and pass until you type your own. */
 let presetTyped = false;
 function presetDefault(p){
-  return `djr · ${materialFor(p)} · ${PASS_LABEL[passFor(p)] || "Rough"}`;
+  return `djr · ${materialFor(p)} · ${p.kind === "bore" ? "Bore" : PASS_LABEL[passFor(p)] || "Rough"}`;
 }
 function renderPreset(){
   const p = mode === "one" ? ops[idx] : null, R = p && p.ok && results[opKey(p)];
@@ -1329,7 +1424,7 @@ function renderPreset(){
 function onSavePreset(){
   const p = ops[idx], R = p && results[opKey(p)];
   if(!R || !R.opt || !R.opt.ok || busy) return;
-  const b = R.opt.best, values = { n: b.n, vf: b.vf, ae: b.ae, ap: b.ap };
+  const b = R.opt.best, values = p.kind === "bore" ? { n: b.n, vf: b.vf } : { n: b.n, vf: b.vf, ae: b.ae, ap: b.ap };
   if(R.ramp && R.ramp.vf > 0){ values.rampVf = R.ramp.vf; values.rampN = R.ramp.n; }
   const name = $("presetName").value.trim();
   busy = true; renderApply(); renderPreset(); setStatus(""); setMsg("");

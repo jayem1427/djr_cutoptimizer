@@ -455,7 +455,8 @@ class OptimizerCommand:
                     plan = cam_mapping.plan_writes(payload['src'], it, clearance, payload.get('stockSrc'),
                                                    payload['op'].get('aeMax'), payload.get('rampSrc'),
                                                    tool_d=payload['tool'].get('D'), ramp=payload.get('ramp'),
-                                                   ramp_dia_src=payload.get('rampDiaSrc'))
+                                                   ramp_dia_src=payload.get('rampDiaSrc'),
+                                                   bore=payload.get('bore'))
                 except ValueError as e:
                     res['reason'] = str(e)
                     continue

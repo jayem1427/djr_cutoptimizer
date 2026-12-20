@@ -48,6 +48,17 @@ OPS = [payload('adaptive', ROUGH, 'Rough', 'Setup1␟Rough␟#1'),
        payload('contour2d', FINISH, 'Finish', 'Setup1␟Finish␟#3'),
        payload('adaptive2d', SINGLE, 'Pocket one depth', 'Setup1␟Pocket one depth␟#4')]
 
+BORE_TOOL = dict(TOOL, tool_numberOfFlutes=('3', 3, True))
+BORE = {'tool_spindleSpeed': ('18000', 18000.0, True), 'tool_feedCutting': ('900mmpm', 900.0, True),
+        'tool_feedRamp': ('tool_feedPlunge', 250.0, True), 'auto_holeTopDiameter': ('12.', 12.0, False),
+        'useAngle': ('true', True, True), 'plungeAngle': ('2deg', 2.0, True),
+        'doFinishingPasses': ('true', True, True), 'finishingStepover': ('0.15mm', 0.015, True),
+        'useStockToLeave': ('false', False, True), 'stockToLeave': ('0.1mm', 0.0, False)}
+BORE_OPS = [dict(cam_mapping.build_payload('bore', BORE, BORE_TOOL, op_name='Bore angle', material='Aluminium (wrought)'),
+                 setup='Setup1', id='b#1', preset=None),
+            dict(cam_mapping.build_payload('bore', dict(BORE, useAngle=('false', False, True)), BORE_TOOL,
+                                           op_name='Bore pitch', material='Aluminium (wrought)'), setup='Setup1', id='b#2', preset=None)]
+
 STUB = """
 window.__calls = []; window.__clip = null;
 window.adsk = { fusionSendData: (action, json) => {
@@ -179,8 +190,64 @@ def main():
         print('ERRORS:', errs)
         check('no JavaScript errors', not errs, errs)
         browser.close()
+        bore_checks(pw)
     print(f'\n{len(FAILS)} failed' if FAILS else '\nall checks passed')
     return 1 if FAILS else 0
+
+
+def bore_checks(pw):
+    """Bores: always roughing, the helix angle written only when Use Ramp Angle is on, no geometry written."""
+    import math
+    browser = pw.chromium.launch()
+    page = browser.new_page(viewport={'width': 420, 'height': 1500})
+    errs = []
+    page.on('pageerror', lambda e: errs.append(str(e)))
+    page.on('console', lambda m: m.type == 'error' and errs.append(m.text))
+    page.add_init_script(STUB.replace(json.dumps(OPS), json.dumps(BORE_OPS)))
+    page.goto((ROOT / 'web' / 'panel.html').as_uri())
+    page.wait_for_timeout(1500)
+    calls = lambda action: [d for a, d in page.evaluate('window.__calls') if a == action]
+    check('bore: no pass picker', not page.is_visible('#passrow'))
+    check('bore: keep boxes are off', page.is_disabled('#keepAe') and page.is_disabled('#keepAp'))
+    page.evaluate("document.getElementById('more').open = true")
+    page.fill('#rampMax', '5')
+    page.press('#rampMax', 'Tab')
+    page.wait_for_timeout(1500)
+    v = page.inner_text('#verdict')
+    print('--- bore verdict\n' + v)
+    check('bore: optimized with a result', page.inner_text('#o_vf').strip() not in ('', '–'), v)
+    page.click('#apply')
+    if page.inner_text('#apply').startswith('Confirm'):
+        page.click('#apply')
+    page.wait_for_timeout(600)
+    it = calls('apply')[-1]['items'][0]
+    angle = it.get('boreAngle', 0)
+    check('bore: the angle goes up to the Max ramp angle', 2 < angle <= 5 and f'2.0° → {angle:.1f}°' in v, (angle, v))
+    check('bore: Apply writes rpm, feed and the angle, no geometry or pass change',
+          it['id'] == 'b#1' and it['pass'] == 'rough' and not any(k in it for k in ('ae', 'ap', 'rampVf', 'rampAngle')), it)
+    pitch = math.pi * (12 - 6.35) * math.tan(math.radians(angle))
+    check('bore: the stepdown cell is the helix pitch', abs(float(page.inner_text('#o_ap')) - pitch) < 0.002 * pitch + 1e-3,
+          (page.inner_text('#o_ap'), pitch))
+    page.fill('#holein', '14')
+    page.press('#holein', 'Tab')
+    page.wait_for_timeout(1500)
+    check('bore: a typed hole diameter moves the helix', 'Ø 7.65 mm helix' in page.inner_text('#verdict'), page.inner_text('#verdict'))
+    page.click('#next')
+    page.wait_for_timeout(1200)
+    v = page.inner_text('#verdict')
+    check('bore: Use Ramp Angle off is said', 'Use Ramp Angle is off' in v, v)
+    page.click('#apply')
+    if page.inner_text('#apply').startswith('Confirm'):
+        page.click('#apply')
+    page.wait_for_timeout(600)
+    it = calls('apply')[-1]['items'][0]
+    check('bore: no angle written when Use Ramp Angle is off', it['id'] == 'b#2' and 'boreAngle' not in it, it)
+    page.click('#tabAll')
+    page.wait_for_timeout(2000)
+    check('bore: bulk rows say Bore, no pass select', page.locator('#btbody select').count() == 0
+          and page.eval_on_selector_all('#btbody td', 'els => els.filter(e => e.textContent === "Bore").length') == 2)
+    check('bore: no JavaScript errors', not errs, errs)
+    browser.close()
 
 
 if __name__ == '__main__':

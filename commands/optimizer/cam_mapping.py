@@ -65,6 +65,11 @@ RAMP_WIDE_MIN_FACTOR = 1.25
 # one pass and maximumStepdown is switched off.
 MULTI_DEPTH_FLAG = ['doMultipleDepths']
 MAX_RAMP_ANGLE = 15.0               # degrees; matches RampPlan.ANGLE_MAX in web/ramp.js
+# Bore: one helix down the hole. Verified (Fusion 2706, 7 bores): the helix angle is plungeAngle
+# (degrees), used when the useAngle checkbox ("Use Ramp Angle") is on; auto_holeTopDiameter is the
+# selected hole's diameter, its internal value in mm (12. -> 12.0), unlike other lengths (cm).
+BORE_NAMES = {'hole': ['auto_holeTopDiameter'], 'angle': ['plungeAngle'], 'useAngle': ['useAngle'],
+              'finishing': ['doFinishingPasses'], 'finishStepover': ['finishingStepover']}
 # The "Stock to Leave" checkbox that enables the two values (a boolean parameter).
 STOCK_FLAG = ['useStockToLeave']
 PASSES = ('rough', 'wall', 'floor')
@@ -129,11 +134,10 @@ _UNIT = {
 # Strategies the side-milling model covers, and ones it must refuse.
 SUPPORTED = {
     'adaptive2d': 'adaptive', 'adaptive': 'adaptive', 'contour2d': 'contour', 'pocket2d': 'pocket',
-    'slot': 'slot', 'contour': 'contour', 'pocket': 'pocket', 'face': 'face',
+    'slot': 'slot', 'contour': 'contour', 'pocket': 'pocket', 'face': 'face', 'bore': 'bore',
 }
 REFUSED = {
     'drill': 'Drilling isn’t side milling; the model doesn’t cover it.',
-    'bore': 'Boring is helical interpolation with a different chip geometry; not covered.',
     'circular': 'Circular milling isn’t covered yet.',
     'thread': 'Thread milling isn’t covered.',
     'chamfer2d': 'Chamfer milling isn’t covered: the engagement depends on the chamfer tool’s angle.',
@@ -189,7 +193,7 @@ def strategy_status(strategy: str) -> tuple[bool, str]:
         return True, SUPPORTED[s]
     if s in REFUSED:
         return False, REFUSED[s]
-    return False, f'The “{strategy}” strategy isn’t one the model covers (it covers adaptive, contour, pocket, slot and face).'
+    return False, f'The “{strategy}” strategy isn’t one the model covers (it covers adaptive, contour, pocket, slot, face and bore).'
 
 
 _FLUTES_IN_TEXT = re.compile(r'(?<![\w./,])(\d{1,2})\s*-?\s*(?:FLUTES?|FLT|FL)(?![A-Za-z\d])', re.IGNORECASE)
@@ -257,6 +261,9 @@ def build_payload(strategy: str, op_params: dict, tool_params: dict, op_name: st
     if op.get('fz') is None and op.get('vf') and op.get('n') and tool.get('z'):
         op['fz'] = op['vf'] / (op['n'] * tool['z'])
 
+    if kind_or_reason == 'bore':
+        return _bore_payload(op_name, strategy, label, card, tool, op, op_params, material, z)
+
     # Which parameter each value came from, so Apply writes back to exactly that one.
     src = {k: found_name(op_params, OP_NAMES[k], KIND[k]) for k in ('n', 'vf', 'ae', 'ap')}
     # A stepover or stepdown Fusion has switched off (a single-pass contour's maximumStepover,
@@ -304,6 +311,48 @@ def build_payload(strategy: str, op_params: dict, tool_params: dict, op_name: st
            'stockOn': op_params[stock_src['flag']][1] if stock_src['flag'] else None,
            'ramp': ramp, 'rampSrc': ramp_src, 'rampDiaSrc': ramp_dia_src,
            'linked': linked, 'singleDepth': single_depth}
+    said = flutes_in_description(card['description'])
+    if said is not None and z is not None and said != z:
+        out['fluteMismatch'] = {'stored': z, 'described': said}
+    return out
+
+
+def _flag(params: dict, names: list) -> Optional[bool]:
+    return next((params[n][1] for n in names if n in params and isinstance(params[n][1], bool)), None)
+
+
+def _bore_payload(op_name, strategy, label, card, tool, op, op_params, material, z) -> dict:
+    """A bore: rpm and feed, the hole diameter and the helix angle. No stepover or stepdown.
+
+    The angle is writable only when Use Ramp Angle is on and the field isn't greyed out."""
+    src = {'n': found_name(op_params, OP_NAMES['n'], 'rpm'), 'vf': found_name(op_params, OP_NAMES['vf'], 'feed'),
+           'ae': None, 'ap': None}
+    hole = None
+    for name in BORE_NAMES['hole']:
+        if name in op_params:
+            v = _num(op_params[name][1])
+            hole = v if v and v > 0 else None
+            break
+    use_angle = _flag(op_params, BORE_NAMES['useAngle'])
+    angle = read_value(op_params, BORE_NAMES['angle'], 'deg') if use_angle is not False else None
+    angle_src = found_name(op_params, BORE_NAMES['angle'], 'deg') if use_angle is not False else None
+    if angle_src and not editable(op_params, angle_src):
+        angle_src = None
+    finishing = _flag(op_params, BORE_NAMES['finishing'])
+    stock_on = _flag(op_params, STOCK_FLAG)
+    stock = read_value(op_params, STOCK_NAMES['radial'], 'len') if stock_on else 0.0
+    op['ae'], op['ap'] = tool['D'], None
+    missing = [k for k in ('D', 'z') if tool.get(k) is None] + [k for k in ('n', 'vf') if op.get(k) is None]
+    writable = [src['n'], src['vf'], angle_src]
+    linked = {n: str(op_params[n][0]).strip() for n in writable if n and is_linked(op_params[n][0])}
+    out = {'ok': True, 'operation': op_name, 'strategy': strategy, 'strategyLabel': label, 'kind': 'bore',
+           'toolNumber': card['number'], 'toolDesc': card['description'],
+           'tool': tool, 'op': op, 'material': material, 'missing': missing, 'src': src,
+           'stock': {}, 'stockSrc': {}, 'stockOn': None, 'ramp': None, 'rampSrc': {}, 'rampDiaSrc': {},
+           'linked': linked, 'singleDepth': False,
+           'bore': {'hole': hole, 'angle': angle, 'angleSrc': angle_src, 'useAngle': use_angle,
+                    'finishing': finishing, 'finishStepover': read_value(op_params, BORE_NAMES['finishStepover'], 'len') if finishing else None,
+                    'stock': stock if stock and stock > 0 else 0.0}}
     said = flutes_in_description(card['description'])
     if said is not None and z is not None and said != z:
         out['fluteMismatch'] = {'stored': z, 'described': said}
@@ -376,9 +425,10 @@ def widened_ramp(D: Optional[float], dia: Optional[float], min_dia: Optional[flo
 def plan_writes(src: dict, item: dict, clearance: float, stock_src: Optional[dict] = None,
                 ae_max: Optional[float] = None, ramp_src: Optional[dict] = None,
                 tool_d: Optional[float] = None, ramp: Optional[dict] = None,
-                ramp_dia_src: Optional[dict] = None) -> list:
+                ramp_dia_src: Optional[dict] = None, bore: Optional[dict] = None) -> list:
     """The parameter writes for one operation: [(name, expression, kind, target)].
 
+    item.boreAngle (degrees, 0-15) writes a bore's helix angle to bore['angleSrc'].
     item.keepStock leaves a finish pass's stock to leave as it is. item.widenRamp also writes
     the helix diameters of widened_ramp (needs tool_d, ramp and ramp_dia_src from the payload);
     an operation whose minimum ramp diameter is already the tool diameter or more is left alone.
@@ -444,6 +494,17 @@ def plan_writes(src: dict, item: dict, clearance: float, stock_src: Optional[dic
             if wide['dia'] is not None:
                 writes.append((ramp_dia_src['dia'], f'{_fmt(wide["dia"])} mm', 'len', wide['dia']))
             writes.append((ramp_dia_src['minDia'], f'{_fmt(wide["minDia"])} mm', 'len', wide['minDia']))
+
+    if item.get('boreAngle') is not None:
+        a = _num(item['boreAngle'])
+        if not (a and 0 < a <= MAX_RAMP_ANGLE):
+            raise ValueError(f'Invalid bore angle (must be over 0 and at most {MAX_RAMP_ANGLE:g}°).')
+        name = (bore or {}).get('angleSrc')
+        if not name:
+            raise ValueError('This bore’s ramp angle can’t be written (Use Ramp Angle is off, or Fusion has it '
+                             'switched off). Tick Use Ramp Angle in Fusion and reselect the operation.')
+        a = round(a, 3)
+        writes.append((name, f'{_fmt(a)} deg', 'deg', a))
 
     p = item.get('pass') or 'rough'
     if p not in PASSES:

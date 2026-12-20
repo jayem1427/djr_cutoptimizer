@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.9.0 — 2026-12-20
+
+Bore operations. Bores were refused; now they are optimized and Apply writes them. Checked against the fake-Fusion tests and the panel in headless Chrome, not yet in Fusion.
+
+**Bores are detected, not picked.** A bore has no Rough / Wall finish / Floor finish choice, in the card or the bulk table (which shows "Bore"): it is always optimized as roughing. For a finishing pass, tick *Finishing Passes* in the bore in Fusion; the verdict notes that it runs at the same feed and rpm.
+
+**Same model as the helical ramp.** Fusion cuts a bore as one helix to the bottom of the hole. The tool centre runs on a helix of Ø hole − D (less twice the radial stock to leave, when that is on), cutting full width, so it is optimized as the ramp is: a slot one helix lap deep, inside your limits, with *Min ramp chip*, *Max ramp angle*, runout, *Max acceleration* and the half-diameter lap cap. Unlike an entry ramp it may run up to *Max spindle speed*. The angle that descends fastest inside your limits wins.
+
+**Removal rate is the hole's.** Descent (feed × tan angle) times the area of the hole, or of the ring once the hole is wider than twice the tool. The table's stepover is the tool diameter and its stepdown the depth per turn; both are read-only on a bore.
+
+**What Apply writes.** Spindle speed, cutting feed and, when the angle changes and *Use Ramp Angle* is ticked in the bore, `plungeAngle`. Never the stock to leave, the finishing passes or the hole. With *Use Ramp Angle* off, the bore runs on a pitch: 2° is assumed for the model and said under *Assumed*, and the angle is left alone. A tool preset saved from a bore holds rpm and feed only.
+
+**Hole Ø on the card.** Read from Fusion's *Hole Top Diameter* (stored in mm, unlike other lengths). Type another to override it for that operation, for example when one bore cuts holes of several sizes; it is saved with the operation's other overrides. A hole no wider than the tool is refused with a reason.
+
+**Warnings.** The verdict flags a current chip under *Min ramp chip*, and a helix narrower than the tool (a hole under 2 D), where the tool's centre cuts at almost no surface speed.
+
+**Internal:** the ramp's limit setup (min ramp chip, runout, acceleration) is one function, `rampLimits`, shared by ramps and bores.
+
 ## v0.8.0 — 2026-12-20
 
 Thicker chips and a clearer panel. **Results change:** roughing floors, no chip-thinning credit on pockets and contours, the corrected ramp chip, the ramp angle picked from your limits, and helix 45° when unknown. Three new optional machine limits (runout, stiffness, acceleration), a report of what Apply wrote, a checked Revert, and a verdict that reads as a headline. Apply on a roughing operation is the only part checked in Fusion; the rest is covered by the fake-Fusion tests and the panel in headless Chrome.

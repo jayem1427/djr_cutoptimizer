@@ -340,6 +340,20 @@ class BuildPayload(unittest.TestCase):
             self.assertFalse(p['ok'])
             self.assertTrue(p['reason'])
 
+    def test_bore_angle_not_writable_without_use_ramp_angle(self):
+        tool = {'tool_diameter': ('6 mm', 0.6, True), 'tool_numberOfFlutes': ('2', 2, True)}
+        base = {'tool_spindleSpeed': ('18000', 18000.0, True), 'tool_feedCutting': ('650mmpm', 650.0, True),
+                'auto_holeTopDiameter': ('6.8', 6.8, False), 'plungeAngle': ('2deg', 2.0, True)}
+        on = cam_mapping.build_payload('bore', dict(base, useAngle=('true', True, True)), tool)
+        self.assertEqual(on['bore']['angleSrc'], 'plungeAngle')
+        off = cam_mapping.build_payload('bore', dict(base, useAngle=('false', False, True)), tool)
+        self.assertIsNone(off['bore']['angleSrc'])
+        self.assertIsNone(off['bore']['angle'])                                # a pitch drives the helix then
+        grey = cam_mapping.build_payload('bore', dict(base, useAngle=('true', True, True), plungeAngle=('2deg', 2.0, False)), tool)
+        self.assertIsNone(grey['bore']['angleSrc'])
+        stock = cam_mapping.build_payload('bore', dict(base, useStockToLeave=('true', True, True), stockToLeave=('0.1mm', 0.01, True)), tool)
+        self.assertAlmostEqual(stock['bore']['stock'], 0.1)
+
     def test_no_diameter(self):
         p = cam_mapping.build_payload('adaptive2d', {}, {})
         self.assertFalse(p['ok'])
@@ -398,8 +412,20 @@ class RealFusionDump(unittest.TestCase):
         self.assertAlmostEqual(f['op']['vf'], 1600)                           # "1600mmpm"
         self.assertEqual(f['src']['ae'], 'stepover')
 
-    def test_bore_refused(self):
-        self.assertFalse(self.ops['Stud Seats 16H6 - Bore #12']['ok'])
+    def test_bore(self):
+        p = self.ops['Stud Seats 16H6 - Bore #12']
+        self.assertTrue(p['ok'])
+        self.assertEqual(p['kind'], 'bore')
+        self.assertAlmostEqual(p['bore']['hole'], 12.0)                        # internal value is mm, not cm
+        self.assertAlmostEqual(p['bore']['angle'], 3.0)
+        self.assertEqual(p['bore']['angleSrc'], 'plungeAngle')
+        self.assertTrue(p['bore']['finishing'])
+        self.assertAlmostEqual(p['bore']['finishStepover'], 0.15)
+        self.assertEqual(p['bore']['stock'], 0.0)                              # Stock to Leave is off
+        self.assertEqual(p['src'], {'n': 'tool_spindleSpeed', 'vf': 'tool_feedCutting', 'ae': None, 'ap': None})
+        self.assertEqual(p['missing'], [])
+        self.assertIsNone(p['ramp'])                                           # the helix is the cut: no entry ramp
+        self.assertEqual(p['rampSrc'], {})
 
 
 class ReadSelection(unittest.TestCase):
@@ -546,6 +572,17 @@ class PlanWrites(unittest.TestCase):
         with self.assertRaises(ValueError):
             P(self.SRC, {'n': 18000, 'vf': 2000, 'pass': 'wall'}, -1, self.STOCK)
 
+    def test_bore_writes_rpm_feed_and_angle_only(self):
+        src = {'n': 'tool_spindleSpeed', 'vf': 'tool_feedCutting', 'ae': None, 'ap': None}
+        w = cam_mapping.plan_writes(src, {'n': 18000, 'vf': 1234.5, 'pass': 'rough', 'boreAngle': 1.84567}, 0.05,
+                                    {}, bore={'angleSrc': 'plungeAngle'})
+        self.assertEqual([(n, e) for n, e, _, _ in w],
+                         [('tool_spindleSpeed', '18000 rpm'), ('tool_feedCutting', '1234 mm/min'), ('plungeAngle', '1.846 deg')])
+        with self.assertRaises(ValueError):                                    # never drop the angle silently
+            cam_mapping.plan_writes(src, {'n': 18000, 'vf': 1000, 'boreAngle': 2}, 0.05, bore={'angleSrc': None})
+        with self.assertRaises(ValueError):
+            cam_mapping.plan_writes(src, {'n': 18000, 'vf': 1000, 'boreAngle': 40}, 0.05, bore={'angleSrc': 'plungeAngle'})
+
     def test_optimal_load_over_fusion_limit_is_refused(self):
         with self.assertRaises(ValueError) as e:
             cam_mapping.plan_writes(self.SRC, {'n': 18000, 'vf': 3000, 'ae': 5.9}, 0.05, None, ae_max=5.34)
@@ -649,6 +686,22 @@ class Apply(unittest.TestCase):
         self.assertEqual(P.expr('stockToLeave'), '0.3 mm')
         self.assertIs(P.itemByName('useStockToLeave').value.value, False)
         self.assertFalse(OptimizerCommand.revert()['ok'])        # nothing left to revert
+
+    def test_apply_bore_writes_the_helix_angle(self):
+        rows = [('tool_spindleSpeed', '18000', 18000.0), ('tool_feedCutting', '650mmpm', 650.0),
+                ('auto_holeTopDiameter', '12.', 12.0), ('useAngle', 'true', True), ('plungeAngle', '2deg', 2.0),
+                ('stockToLeave', '0.1mm', 0.01)]
+        op = _fake_op('bore', op_rows=rows, name='Bore')
+        p = self._select(op)['Bore']
+        self.assertEqual(p['kind'], 'bore')
+        r = OptimizerCommand.apply([{'id': p['id'], 'n': 24000, 'vf': 3000.9, 'pass': 'rough', 'boreAngle': 2.75}], 0.05)
+        self.assertTrue(r['ok'], r)
+        P = op.parameters
+        self.assertEqual(P.expr('tool_feedCutting'), '3000 mm/min')
+        self.assertEqual(P.expr('plungeAngle'), '2.75 deg')
+        self.assertEqual(P.expr('stockToLeave'), '0.1mm')                     # a bore's stock is never touched
+        self.assertTrue(OptimizerCommand.revert()['ok'])
+        self.assertEqual(P.expr('plungeAngle'), '2deg')
 
     def test_apply_refuses_optimal_load_over_99_percent(self):
         rows = [('tool_spindleSpeed', '24000 rpm', 24000), ('tool_feedCutting', '3000 mm/min', 300.0),

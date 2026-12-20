@@ -9,7 +9,7 @@ Output of `scripts/djr_dump_cam_params` from Fusion 2706.1.17, on the owner's Gr
 | `contour2d_Finish_Profile_-_2D_Contour_12.txt` | 2D Contour, single pass |
 | `pocket2d_Rough_Channels_-_2D_Pocket_1.txt` | 2D Pocket with a profile ramp |
 | `face_Face_Rough_-_BAP10_14.txt` | Face |
-| `bore_Stud_Seats_16H6_-_Bore_12.txt` | Bore (refused by the add-in) |
+| `bore_Stud_Seats_16H6_-_Bore_12.txt` | Bore |
 
 ## What the dump settled
 
@@ -21,6 +21,7 @@ Output of `scripts/djr_dump_cam_params` from Fusion 2706.1.17, on the owner's Gr
 | Load deviation | `loadDeviation`, default `(optimalLoad<(tool_diameter-optimalLoad*0.20))?(optimalLoad*0.10):(…)`, so 10 % of the optimal load. `maximumLoad = optimalLoad + loadDeviation` |
 | Stock to leave | checkbox `useStockToLeave`, radial `stockToLeave`, axial `verticalStockToLeave` |
 | Ramp | `rampType` ('helix', 'profile', …), `rampAngle` (degrees), `helicalRampDiameter` (an expression), `tool_feedRamp`, `tool_rampSpindleSpeed` |
+| Bore | helix angle `plungeAngle` (degrees), used when the checkbox `useAngle` (*Use Ramp Angle*) is on; hole `auto_holeTopDiameter`, whose internal value is in **mm** (`"12."` → 12.0), not cm; `doFinishingPasses`, `finishingStepover`; radial `stockToLeave` with `useStockToLeave`. Same in all 7 bores of the dump. With *Use Ramp Angle* off the helix runs on a pitch, whose parameter isn't in the dump. |
 | Tool | `tool_diameter`, `tool_numberOfFlutes`, `tool_fluteLength`, `tool_bodyLength`, `tool_cornerRadius`. There is **no** helix angle parameter. |
 | Tool preset | `tool_spindleSpeed`, `tool_feedCutting`, `tool_rampSpindleSpeed`, `tool_feedRamp`, `tool_stepover`, `tool_stepdown`, … (17 parameters) |
 | Internal units | length **cm**, feed **mm/min**, angle **degrees**, speed rpm |

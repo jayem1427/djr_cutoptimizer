@@ -70,6 +70,36 @@
      "0.15mm",
      0.0,
      false
+    ],
+    [
+     "auto_holeTopDiameter",
+     "12.",
+     12.0,
+     false
+    ],
+    [
+     "useAngle",
+     "true",
+     true,
+     true
+    ],
+    [
+     "plungeAngle",
+     "3deg",
+     3.0,
+     true
+    ],
+    [
+     "doFinishingPasses",
+     "true",
+     true,
+     true
+    ],
+    [
+     "finishingStepover",
+     "0.15mm",
+     0.015000000000000003,
+     true
     ]
    ],
    "tool": [
