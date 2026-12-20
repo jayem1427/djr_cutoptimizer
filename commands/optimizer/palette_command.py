@@ -5,7 +5,7 @@ optimizer panel (web/panel.html) and keeps it in step with the CAM selection.
 Bridge:
   JS -> Python: adsk.fusionSendData(action, json)  -> incomingFromHTML (returnData answers)
   Python -> JS: palette.sendInfoToHTML(action, json) -> window.fusionJavaScriptHandler.handle
-Actions from the page: ready, readOps, getLimits, saveLimits, setMaterial, apply, revert.
+Actions from the page: ready, readOps, getLimits, saveLimits, setMaterial, apply, revert, savePreset.
 Actions to the page:   selectionChanged (same shape as readOps), fusionStatus.
 """
 from __future__ import annotations
@@ -45,8 +45,40 @@ def _safe(fn, default=None):
         return default
 
 
-def _op_id(setup_name: str, op_name: str) -> str:
-    return f'{setup_name}␟{op_name}'
+def _op_uid(op) -> str:
+    """What tells this operation from another of the same name in its setup: Fusion's own
+    operationId ('#12'), else its place among the same-named operations of the setup ('@1')."""
+    oid = _safe(lambda: op.operationId)
+    if isinstance(oid, int) and not isinstance(oid, bool):
+        return f'#{oid}'
+    name = _safe(lambda: op.name, '')
+    same = [o for o in _children_ops(_safe(lambda: op.parentSetup)) if _safe(lambda: o.name, '') == name]
+    for i, o in enumerate(same):
+        if o is op:
+            return f'@{i}'
+    for i, o in enumerate(same):
+        if _safe(lambda: o == op, False):
+            return f'@{i}'
+    return '@0' if len(same) <= 1 else '@?'
+
+
+def _op_id(op) -> str:
+    """The operation's id on the bridge: setup, name and _op_uid. Two operations called
+    "Finish" in one setup get different ids."""
+    return '␟'.join((_safe(lambda: op.parentSetup.name, '') or '', _safe(lambda: op.name, '') or '', _op_uid(op)))
+
+
+def _doc_key(doc) -> str:
+    """Identifies a document for Revert: its cloud file id (the same across saved versions),
+    or its name while it has never been saved."""
+    fid = _safe(lambda: doc.dataFile.id)
+    if isinstance(fid, str) and fid:
+        return 'file:' + fid
+    return 'name:' + str(_safe(lambda: doc.name, '') or '')
+
+
+def _bool_text(v) -> str:
+    return 'true' if v else 'false'
 
 
 def _children_ops(container):
@@ -64,7 +96,8 @@ class OptimizerCommand:
     _selection_handler = None
     _setups: dict = {}            # setup name -> setup, from the last read (for setMaterial)
     _ops: dict = {}               # op id -> operation, from the last read (for apply)
-    _last_apply: list = []        # [{id, op, snap}] from the last apply (for revert)
+    _last_apply: list = []        # [{id, name, op, snap}] from the last apply (for revert)
+    _last_apply_doc = None        # (_doc_key, document name) the last apply was made in
 
     # ------------------------------------------------------------------ setup
     @classmethod
@@ -104,7 +137,7 @@ class OptimizerCommand:
         if palette:
             palette.deleteMe()
         cls._palette_handlers = []
-        cls._setups, cls._ops, cls._last_apply = {}, {}, []
+        cls._setups, cls._ops, cls._last_apply, cls._last_apply_doc = {}, {}, [], None
 
     @staticmethod
     def _panel(ui):
@@ -214,7 +247,10 @@ class OptimizerCommand:
             else:
                 continue
             for op in found:
-                key = (_safe(lambda: op.parentSetup.name, ''), _safe(lambda: op.name, ''))
+                key = _op_id(op)
+                if key.endswith('@?'):
+                    # No way to tell it from its namesakes: show it (maybe twice), never drop it.
+                    key = f'{key}{len(ops)}'
                 if key not in seen:
                     seen.add(key)
                     ops.append(op)
@@ -228,9 +264,10 @@ class OptimizerCommand:
         setup_name = _safe(lambda: setup.name, '') or ''
         if setup is not None:
             cls._setups[setup_name] = setup
+        op_id = _op_id(op)
         tool = _safe(lambda: op.tool)
         if tool is None:
-            return {'ok': False, 'operation': name, 'setup': setup_name, 'strategy': strategy,
+            return {'ok': False, 'operation': name, 'setup': setup_name, 'strategy': strategy, 'id': op_id,
                     'strategyLabel': cam_mapping.strategy_label(strategy), 'reason': 'No tool.'}
         material = None
         if setup is not None:
@@ -244,8 +281,9 @@ class OptimizerCommand:
             tool_json=_safe(lambda: tool.toJson()))
         payload['setup'] = setup_name
         payload['preset'] = _safe(lambda: op.toolPreset.name) or None
-        payload['id'] = _op_id(setup_name, name)
-        cls._ops[payload['id']] = op
+        payload['id'] = op_id
+        if not op_id.endswith('@?'):
+            cls._ops[op_id] = op
         return payload
 
     @classmethod
@@ -299,27 +337,57 @@ class OptimizerCommand:
     # ---------------------------------------------------------------- writing
     @classmethod
     def _find_op(cls, cam, op_id):
+        """The operation with this bridge id, or None. Never a namesake: an id that two
+        operations answer to (or that can't tell them apart) finds nothing."""
+        if not op_id or op_id.endswith('@?'):
+            return None
         op = cls._ops.get(op_id)
         if op is not None and _safe(lambda: op.isValid, True):
             return op
         all_ops = _safe(lambda: cam.allOperations)
+        hits = []
         for i in range(_safe(lambda: all_ops.count, 0) or 0):
             o = all_ops.item(i)
-            if _op_id(_safe(lambda: o.parentSetup.name, ''), _safe(lambda: o.name, '')) == op_id:
-                return o
-        return None
+            if _op_id(o) == op_id:
+                hits.append(o)
+        return hits[0] if len(hits) == 1 else None
 
     @staticmethod
-    def _restore(op, snap):
-        """Put parameters back as they were, newest write first."""
+    def _restore(op, snap) -> tuple:
+        """Put parameters back as they were, newest write first, and read each one back.
+
+        Returns (rows, problems): rows are {name, old, new} (what it held, what it holds now)
+        for the parameters that are back; problems are sentences for the ones that aren't."""
+        rows, problems = [], []
         for name, kind, old_expr, old_value in reversed(snap):
             p = _safe(lambda: op.parameters.itemByName(name))
             if p is None:
+                problems.append(f'{name} is gone, so it wasn’t put back')
                 continue
+            was = _bool_text(_safe(lambda: p.value.value)) if kind == 'bool' else _safe(lambda: p.expression, '')
+            want = _bool_text(old_value) if kind == 'bool' else old_expr
+            try:
+                if kind == 'bool':
+                    p.value.value = bool(old_value)
+                else:
+                    p.expression = old_expr
+            except Exception as e:
+                problems.append(f'Fusion refused to put {name} back to “{want}” ({e}); it holds “{was}”')
+                continue
+            now_expr, now_value = _safe(lambda: p.expression, ''), _safe(lambda: p.value.value)
             if kind == 'bool':
-                _safe(lambda: setattr(p.value, 'value', bool(old_value)))
+                back, now = now_value is bool(old_value), _bool_text(now_value)
             else:
-                _safe(lambda: setattr(p, 'expression', old_expr))
+                # The same text, or (when Fusion rewrites the text) the same value.
+                same_text = str(now_expr).strip() == str(old_expr).strip()
+                same_value = (isinstance(old_value, (int, float)) and isinstance(now_value, (int, float))
+                              and abs(now_value - old_value) <= max(1e-9, 1e-6 * abs(old_value)))
+                back, now = same_text or same_value, now_expr
+            if back:
+                rows.append({'name': name, 'old': was, 'new': now})
+            else:
+                problems.append(f'{name} should be back at “{want}” but reads “{now}”')
+        return rows, problems
 
     @staticmethod
     def _write_one(op, name, expr, kind, target, snap):
@@ -358,7 +426,10 @@ class OptimizerCommand:
     @classmethod
     def apply(cls, items, clearance) -> dict:
         """Write the panel's feeds and speeds (and finishing stock) to operations, then
-        regenerate them. Each op is all-or-nothing: on any failure it is put back."""
+        regenerate them. Each op is all-or-nothing: on any failure it is put back.
+
+        Each result carries `written`: [{name, old, new}], the expression each parameter held
+        before the write and the one it holds now."""
         try:
             cam, reason = cls._cam()
             if cam is None:
@@ -382,7 +453,9 @@ class OptimizerCommand:
                     continue
                 try:
                     plan = cam_mapping.plan_writes(payload['src'], it, clearance, payload.get('stockSrc'),
-                                                   payload['op'].get('aeMax'), payload.get('rampSrc'))
+                                                   payload['op'].get('aeMax'), payload.get('rampSrc'),
+                                                   tool_d=payload['tool'].get('D'), ramp=payload.get('ramp'),
+                                                   ramp_dia_src=payload.get('rampDiaSrc'))
                 except ValueError as e:
                     res['reason'] = str(e)
                     continue
@@ -392,14 +465,30 @@ class OptimizerCommand:
                     if err:
                         break
                 if err:
-                    cls._restore(op, snap)
-                    res['reason'] = err[:1].upper() + err[1:] + '. Put back as it was.'
+                    _, stuck = cls._restore(op, snap)
+                    res['reason'] = err[:1].upper() + err[1:] + (
+                        '. Put back as it was.' if not stuck else
+                        '. It could NOT all be put back: ' + '; '.join(stuck) + '. Check this operation in Fusion.')
                     continue
-                res.update(ok=True, written=[f'{name} = {expr}' for name, expr, _, _ in plan])
-                undo.append({'id': op_id, 'op': op, 'snap': snap})
+                written = []
+                for (name, expr, kind, _), (_, _, old_expr, old_value) in zip(plan, snap):
+                    p = _safe(lambda: op.parameters.itemByName(name))
+                    if kind == 'bool':
+                        old, new = _bool_text(old_value), _bool_text(_safe(lambda: p.value.value))
+                    else:
+                        old, new = old_expr, _safe(lambda: p.expression, expr)
+                    row = {'name': name, 'old': old, 'new': new}
+                    if kind != 'bool':
+                        # The old value in the panel's units, for an old expression in other units.
+                        row['oldValue'] = cam_mapping.read_value({'x': (old_expr, old_value)}, ['x'], kind)
+                        row['unit'] = cam_mapping.DISPLAY_UNIT.get(kind, '')
+                    written.append(row)
+                res.update(ok=True, written=written)
+                undo.append({'id': op_id, 'name': payload.get('operation', ''), 'op': op, 'snap': snap})
                 changed.append(op)
             if undo:
-                cls._last_apply = undo
+                doc = _safe(lambda: adsk.core.Application.get().activeDocument)
+                cls._last_apply, cls._last_apply_doc = undo, (_doc_key(doc), _safe(lambda: doc.name, '') or '')
             generating = cls._generate(cam, changed) if changed else False
             n_ok = len(changed)
             return {'ok': n_ok > 0, 'results': results, 'applied': n_ok, 'failed': len(results) - n_ok,
@@ -549,24 +638,43 @@ class OptimizerCommand:
 
     @classmethod
     def revert(cls) -> dict:
-        """Undo the last apply: every parameter it wrote goes back to its old expression."""
+        """Undo the last apply: every parameter it wrote goes back to its old expression, and
+        is read back. Refused in any document but the one the apply was made in.
+
+        Returns {ok, reverted, failed, results: [{id, operation, ok, written, problems}], reason};
+        ok only when every parameter of every operation reads back as it was."""
         try:
             if not cls._last_apply:
-                return {'ok': False, 'reason': 'Nothing to revert.'}
+                return {'ok': False, 'reason': 'Nothing to revert.', 'results': []}
+            doc = _safe(lambda: adsk.core.Application.get().activeDocument)
+            key, doc_name = cls._last_apply_doc or (None, '')
+            if key is not None and (doc is None or _doc_key(doc) != key):
+                return {'ok': False, 'results': [], 'wrongDocument': True, 'canRevert': True,
+                        'reason': f'The last Apply was made in “{doc_name or "another document"}”, not in the document '
+                                  'that is open now, so nothing was reverted. Switch back to that document and click Revert.'}
             cam, reason = cls._cam()
-            done = []
+            if cam is None:
+                return {'ok': False, 'reason': reason, 'results': [], 'canRevert': True}
+            results, done = [], []
             for entry in cls._last_apply:
-                op = entry['op'] if _safe(lambda: entry['op'].isValid, True) else (
-                    cls._find_op(cam, entry['id']) if cam else None)
+                res = {'id': entry['id'], 'operation': entry.get('name', ''), 'ok': False, 'written': [], 'problems': []}
+                results.append(res)
+                op = entry['op'] if _safe(lambda: entry['op'].isValid, True) else cls._find_op(cam, entry['id'])
                 if op is None:
+                    res['problems'].append('the operation is gone (deleted or renamed), so nothing was put back')
                     continue
-                cls._restore(op, entry['snap'])
-                done.append(op)
-            cls._last_apply = []
-            if cam is not None and done:
-                cls._generate(cam, done)
-            return {'ok': bool(done), 'reverted': len(done),
-                    'reason': '' if done else 'The operations from the last apply are gone.'}
+                res['written'], res['problems'] = cls._restore(op, entry['snap'])
+                res['ok'] = not res['problems']
+                if res['written']:
+                    done.append(op)
+            cls._last_apply, cls._last_apply_doc = [], None
+            generating = cls._generate(cam, done) if done else False
+            clean = sum(1 for r in results if r['ok'])
+            failed = len(results) - clean
+            return {'ok': failed == 0, 'reverted': clean, 'failed': failed, 'results': results, 'generating': generating,
+                    'reason': '' if failed == 0 else
+                    f'{failed} of {len(results)} operations did not go back completely. Check them in Fusion.'}
         except Exception:
             Utils.handleError('revert')
-            return {'ok': False, 'reason': 'Revert failed. See the Text Command window for details.'}
+            return {'ok': False, 'results': [], 'canRevert': bool(cls._last_apply),
+                    'reason': 'Revert failed part-way. See the Text Command window, and check the operations in Fusion.'}

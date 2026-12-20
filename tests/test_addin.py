@@ -205,10 +205,21 @@ class _Presets:
         return [p for p in self.items if p.name.lower() == name.lower()]
 
 
-def _cam_doc():
+def _cam_doc(name='Doc1'):
     cam = types.SimpleNamespace(is_cam=True, generated=[])
     cam.generateToolpath = lambda coll: cam.generated.extend(coll)
-    return types.SimpleNamespace(products=types.SimpleNamespace(itemByProductType=lambda t: cam), cam=cam)
+    return types.SimpleNamespace(products=types.SimpleNamespace(itemByProductType=lambda t: cam), cam=cam, name=name)
+
+
+class _StuckParam(_Param):
+    """A parameter Fusion accepts a write to without changing it."""
+    @property
+    def expression(self):
+        return self._expr
+
+    @expression.setter
+    def expression(self, e):
+        pass
 
 
 # An op with stock-to-leave parameters (names as the mapping expects them).
@@ -626,6 +637,11 @@ class Apply(unittest.TestCase):
         self.assertEqual(P.expr('verticalStockToLeave'), '0.05 mm')
         self.assertIs(P.itemByName('useStockToLeave').value.value, True)
         self.assertEqual(P.expr('optimalLoad'), '0.5 mm')        # engagement untouched
+        # what it wrote, with the value each parameter held before
+        w = {x['name']: x for x in r['results'][0]['written']}
+        self.assertEqual((w['tool_spindleSpeed']['old'], w['tool_spindleSpeed']['new']), ('18000 rpm', '20000 rpm'))
+        self.assertEqual((w['stockToLeave']['old'], w['stockToLeave']['new']), ('0.3 mm', '0 mm'))
+        self.assertEqual((w['useStockToLeave']['old'], w['useStockToLeave']['new']), ('false', 'true'))
 
         rv = OptimizerCommand.revert()
         self.assertTrue(rv['ok'], rv)
@@ -751,6 +767,200 @@ class Apply(unittest.TestCase):
         OptimizerCommand.onHTML(args)
         self.assertTrue(json.loads(args.returnData)['ok'])
         self.assertEqual(op.parameters.expr('stockToLeave'), '0.3 mm')
+
+
+_RAMP_ROWS = [('tool_spindleSpeed', '20000 rpm', 20000), ('tool_feedCutting', '62.in/min', 1574.8),
+              ('optimalLoad', '1 mm', 0.1), ('maximumStepdown', '15 mm', 1.5),
+              ('tool_feedRamp', 'tool_feedPlunge', 250.0), ('tool_rampSpindleSpeed', '18000 rpm', 18000),
+              ('rampAngle', '2deg', 2.0), ('rampType', "'helix'", 'helix'),
+              ('helicalRampDiameter', 'Math.max(tool_diameter * 0.95, tool_diameter * 0.25)', 0.57),
+              ('minimumRampDiameter', '4 mm', 0.4)]
+
+
+class ApplySafety(unittest.TestCase):
+    """What Apply may overwrite, which operation it hits, and whether Revert really went back."""
+    def setUp(self):
+        _Param.refuse = set()
+        _State.document = _cam_doc()
+        OptimizerCommand._last_apply, OptimizerCommand._last_apply_doc = [], None
+
+    def _read(self, *sel):
+        _State.selections = list(sel)
+        r = OptimizerCommand.read_ops()
+        self.assertTrue(r['ok'], r)
+        return r['ops']
+
+    # ---- item 2: deliberate values
+    def test_keep_stock_leaves_a_negative_stock_to_leave_alone(self):
+        rows = [r for r in _FINISH_ROWS if r[0] != 'stockToLeave'] + [('stockToLeave', '-0.02 mm', -0.002)]
+        op = _fake_op('contour2d', op_rows=rows, name='Wall')
+        p = self._read(op)[0]
+        self.assertAlmostEqual(p['stock']['radial'], -0.02)          # the panel warns from this
+        self.assertIs(p['stockOn'], False)
+        r = OptimizerCommand.apply([{'id': p['id'], 'n': 20000, 'vf': 2400, 'pass': 'wall', 'keepStock': True}], 0.05)
+        self.assertTrue(r['ok'], r)
+        self.assertEqual(op.parameters.expr('stockToLeave'), '-0.02 mm')
+        self.assertEqual(op.parameters.expr('verticalStockToLeave'), '0.2 mm')
+        self.assertIs(op.parameters.itemByName('useStockToLeave').value.value, False)
+        self.assertEqual([w['name'] for w in r['results'][0]['written']], ['tool_spindleSpeed', 'tool_feedCutting'])
+
+    def test_linked_parameters_are_flagged_and_plain_numbers_are_not(self):
+        p = self._read(_fake_op('adaptive', op_rows=list(_RAMP_ROWS), name='R'))[0]
+        # '62.in/min' and '2deg' are numbers; a parameter name or a formula is a link
+        self.assertEqual(p['linked'], {'tool_feedRamp': 'tool_feedPlunge',
+                                       'helicalRampDiameter': 'Math.max(tool_diameter * 0.95, tool_diameter * 0.25)'})
+        for plain in ('16000.', '1.in/min', '0.25mm', '-0.02 mm', '2deg', 'true', '', None):
+            self.assertFalse(cam_mapping.is_linked(plain), plain)
+
+    def test_linked_ramp_feed_in_the_real_dump(self):
+        path = os.path.join(os.path.dirname(__file__), 'fixtures', 'fusion_dump_ops.json')
+        with open(path, encoding='utf-8') as f:
+            ops = json.load(f)['operations']
+        linked = [cam_mapping.build_payload(o['strategy'], {r[0]: tuple(r[1:]) for r in o['operation']},
+                                            {r[0]: tuple(r[1:]) for r in o['tool']}).get('linked', {})
+                  for o in ops]
+        self.assertIn('tool_feedPlunge', [d.get('tool_feedRamp') for d in linked])
+        # a stepover Fusion has switched off is never written, so it is never flagged
+        self.assertFalse(any('stepover' in d for d in linked))
+
+    # ---- item 3: two operations with one name
+    def _two_finishes(self, with_ids):
+        a = _fake_op('contour2d', op_rows=list(_FINISH_ROWS), name='Finish')
+        b = _fake_op('contour2d', op_rows=list(_FINISH_ROWS), name='Finish')
+        if with_ids:
+            a.operationId, b.operationId = 7, 9
+        setup = _fake_setup('Op1', [a, b])
+        _State.document.cam.allOperations = _Coll([a, b])
+        return a, b, setup
+
+    def test_same_named_operations_both_show_and_apply_hits_the_one_asked_for(self):
+        for with_ids in (True, False):                       # Fusion's operationId, then the index fallback
+            with self.subTest(operationId=with_ids):
+                a, b, setup = self._two_finishes(with_ids)
+                ps = self._read(setup)
+                self.assertEqual([p['operation'] for p in ps], ['Finish', 'Finish'])
+                self.assertEqual(len({p['id'] for p in ps}), 2)
+                self.assertEqual(len(self._read(a, b, setup)), 2)            # still deduplicated
+                OptimizerCommand._ops = {}                   # cache gone: found again by id, not by name
+                r = OptimizerCommand.apply([{'id': ps[1]['id'], 'n': 21000, 'vf': 1800, 'pass': 'rough'}], 0.05)
+                self.assertTrue(r['ok'], r)
+                self.assertEqual(a.parameters.expr('tool_spindleSpeed'), '18000 rpm')
+                self.assertEqual(b.parameters.expr('tool_spindleSpeed'), '21000 rpm')
+
+    def test_an_old_setup_and_name_id_finds_nothing_rather_than_a_namesake(self):
+        a, b, setup = self._two_finishes(True)
+        self._read(setup)
+        r = OptimizerCommand.apply([{'id': 'Op1␟Finish', 'n': 21000, 'vf': 1800, 'pass': 'rough'}], 0.05)
+        self.assertEqual(r['applied'], 0)
+        self.assertIn('not found', r['results'][0]['reason'])
+
+    # ---- item 4: revert is checked
+    def test_revert_reports_each_parameter_that_did_not_go_back(self):
+        op = _fake_op('contour2d', op_rows=list(_FINISH_ROWS), name='Wall')
+        p = self._read(op)[0]
+        self.assertTrue(OptimizerCommand.apply([{'id': p['id'], 'n': 20000, 'vf': 2400, 'pass': 'wall'}], 0.05)['ok'])
+        _Param.refuse = {'0.3 mm'}                                           # Fusion refuses one restore
+        stuck = op.parameters.itemByName('tool_feedCutting')                 # and silently ignores another
+        stuck.__class__, stuck.value.value = _StuckParam, 2400.0
+        r = OptimizerCommand.revert()
+        self.assertFalse(r['ok'], r)
+        self.assertEqual((r['reverted'], r['failed']), (0, 1))
+        problems = ' | '.join(r['results'][0]['problems'])
+        self.assertIn('stockToLeave', problems)
+        self.assertIn('tool_feedCutting should be back at “1500 mm/min” but reads “2400 mm/min”', problems)
+        self.assertNotIn('tool_spindleSpeed', problems)
+        back = {w['name']: (w['old'], w['new']) for w in r['results'][0]['written']}
+        self.assertEqual(back['tool_spindleSpeed'], ('20000 rpm', '18000 rpm'))
+        self.assertEqual(back['useStockToLeave'], ('true', 'false'))
+        self.assertEqual(op.parameters.expr('tool_spindleSpeed'), '18000 rpm')
+
+    def test_revert_is_refused_in_another_document(self):
+        op = _fake_op('contour2d', op_rows=list(_FINISH_ROWS), name='Wall')
+        p = self._read(op)[0]
+        first = _State.document
+        self.assertTrue(OptimizerCommand.apply([{'id': p['id'], 'n': 20000, 'vf': 2400, 'pass': 'rough'}], 0.05)['ok'])
+        _State.document = _cam_doc('Other part')
+        r = OptimizerCommand.revert()
+        self.assertFalse(r['ok'])
+        self.assertTrue(r['wrongDocument'])
+        self.assertIn('Doc1', r['reason'])
+        self.assertEqual(op.parameters.expr('tool_spindleSpeed'), '20000 rpm')      # untouched
+        self.assertEqual(_State.document.cam.generated, [])
+        _State.document = first                                                     # back in the right one
+        self.assertTrue(OptimizerCommand.revert()['ok'])
+        self.assertEqual(op.parameters.expr('tool_spindleSpeed'), '18000 rpm')
+
+    def test_a_saved_document_is_known_by_its_file_id_not_its_versioned_name(self):
+        op = _fake_op('contour2d', op_rows=list(_FINISH_ROWS), name='Wall')
+        p = self._read(op)[0]
+        _State.document.dataFile = types.SimpleNamespace(id='urn:lineage:1')
+        _State.document.name = 'Part v3'
+        self.assertTrue(OptimizerCommand.apply([{'id': p['id'], 'n': 20000, 'vf': 2400, 'pass': 'rough'}], 0.05)['ok'])
+        _State.document.name = 'Part v4'                                            # saved since
+        self.assertTrue(OptimizerCommand.revert()['ok'])
+
+    # ---- item 6: widen the ramp helix
+    def test_widen_ramp_is_opt_in_and_only_for_a_helix_narrower_than_the_tool(self):
+        op = _fake_op('adaptive', op_rows=list(_RAMP_ROWS), name='R')              # D 6, helix 5.7, minimum 4
+        p = self._read(op)[0]
+        self.assertEqual(p['rampDiaSrc'], {'dia': 'helicalRampDiameter', 'minDia': 'minimumRampDiameter'})
+        item = {'id': p['id'], 'n': 24000, 'vf': 6000, 'pass': 'rough', 'rampVf': 2000}
+        r = OptimizerCommand.apply([item], 0.05)                                    # not asked for: untouched
+        self.assertTrue(r['ok'], r)
+        self.assertEqual(op.parameters.expr('minimumRampDiameter'), '4 mm')
+        r = OptimizerCommand.apply([dict(item, widenRamp=True)], 0.05)
+        self.assertTrue(r['ok'], r)
+        self.assertEqual(op.parameters.expr('helicalRampDiameter'), '12 mm')        # 2 x D
+        self.assertEqual(op.parameters.expr('minimumRampDiameter'), '7.5 mm')       # 1.25 x D
+        w = {x['name']: x for x in r['results'][0]['written']}
+        self.assertEqual(w['minimumRampDiameter']['old'], '4 mm')
+        self.assertEqual(w['helicalRampDiameter']['old'], 'Math.max(tool_diameter * 0.95, tool_diameter * 0.25)')
+        self.assertTrue(OptimizerCommand.revert()['ok'])
+        self.assertEqual(op.parameters.expr('helicalRampDiameter'), 'Math.max(tool_diameter * 0.95, tool_diameter * 0.25)')
+
+    def test_widen_ramp_plan_edges(self):
+        src = {'n': 'tool_spindleSpeed', 'vf': 'tool_feedCutting'}
+        dia_src = {'dia': 'helicalRampDiameter', 'minDia': 'minimumRampDiameter'}
+        item = {'n': 24000, 'vf': 6000, 'pass': 'rough', 'widenRamp': True}
+        names = lambda **kw: [w[0] for w in cam_mapping.plan_writes(src, item, 0.05, **kw)][2:]
+        # minimum already as wide as the tool: nothing to fix
+        self.assertEqual(names(tool_d=6, ramp={'dia': 8, 'minDia': 6}, ramp_dia_src=dia_src), [])
+        self.assertEqual(names(tool_d=6, ramp={'dia': 8, 'minDia': None}, ramp_dia_src=dia_src), [])
+        # helix already 2 x D or more: never narrowed, only the minimum is raised
+        self.assertEqual(names(tool_d=6, ramp={'dia': 14, 'minDia': 3}, ramp_dia_src=dia_src), ['minimumRampDiameter'])
+        # the helix is written before the minimum, which may not be above it
+        self.assertEqual(names(tool_d=6, ramp={'dia': 5, 'minDia': 3}, ramp_dia_src=dia_src),
+                         ['helicalRampDiameter', 'minimumRampDiameter'])
+        with self.assertRaises(ValueError):                  # asked for, but Fusion has the field switched off
+            cam_mapping.plan_writes(src, item, 0.05, tool_d=6, ramp={'dia': 5, 'minDia': 3},
+                                    ramp_dia_src={'dia': None, 'minDia': None})
+
+    # ---- item 7: flute count against the description
+    def test_flute_mismatch_is_flagged_but_the_library_count_stays(self):
+        rows = [('tool_diameter', '9.525 mm', 0.9525), ('tool_numberOfFlutes', '1', 1),
+                ('tool_description', "'3 FLUTE 3/8\" FLAT'", '')]
+        p = self._read(_fake_op('adaptive', tool_rows=rows, name='R'))[0]
+        self.assertEqual(p['tool']['z'], 1)
+        self.assertEqual(p['fluteMismatch'], {'stored': 1, 'described': 3})
+        self.assertNotIn('fluteMismatch', self._read(_fake_op(name='R'))[0])        # '6mm 4FL flat', 4 stored
+
+    def test_flutes_in_description(self):
+        said = cam_mapping.flutes_in_description
+        for text, z in (('3 FLUTE 1/4" FLAT END MILL', 3), ('3-FLUTE', 3), ('6mm 4FL flat', 4), ('2 flutes', 2),
+                        ('1/4" FLAT END MILL', None), ('D12 FL20', None), ('3/8 FLAT', None), ('0.5 FL', None),
+                        ('2FL or 3FL', None), ('12 FLAT', None), (None, None)):
+            self.assertEqual(said(text), z, text)
+
+    # ---- item 5: one depth of cut
+    def test_single_depth_is_flagged_and_its_depth_is_never_guessed(self):
+        rows = [('tool_spindleSpeed', '24000 rpm', 24000), ('tool_feedCutting', '3000 mm/min', 300.0),
+                ('optimalLoad', '1 mm', 0.1), ('doMultipleDepths', 'false', False),
+                ('maximumStepdown', '6 mm', 0.6, False), ('topHeight_value', '0 mm', 0.0), ('bottomHeight_value', '-9 mm', -0.9)]
+        p = self._read(_fake_op('adaptive2d', op_rows=rows, name='P'))[0]
+        self.assertTrue(p['singleDepth'])
+        self.assertIsNone(p['op']['ap'])
+        self.assertIsNone(p['src']['ap'])
+        self.assertFalse(self._read(_fake_op(name='R'))[0]['singleDepth'])
 
 
 class Profiles(unittest.TestCase):

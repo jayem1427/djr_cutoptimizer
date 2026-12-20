@@ -14,6 +14,26 @@ Five guards against thin chips and optimistic limits. Blank fields keep the old 
 
 **Max acceleration.** New optional limit, in mm/s². Going round a helix of centre diameter Dh at feed v takes v² ÷ (Dh/2) of acceleration, so the ramp feed is capped at √(a·Dh/2). A helix so tight that the capped feed thins the chip under *Min ramp chip* is infeasible at that angle and diameter, and the reason names the acceleration limit. Blank = no cap.
 
+Apply and Revert. None of this has run in Fusion yet; it is covered by the fake-Fusion tests and a headless run of the panel.
+
+**Apply shows what it wrote.** After Apply a box above the footer lists, per operation, every parameter written as old value → new value. The old value is the expression Fusion held just before the write; when that was in other units or a formula, its value in mm, mm/min or rpm is added.
+
+**Copy report.** The box has a *Copy report* button: a plain-text table of operation, tool, parameter, old -> new and the binding limit. If the palette refuses the clipboard, the text is shown selected so it can be copied by hand.
+
+**The confirm step says what it will overwrite.** When a finish pass would change stock to leave that differs from the finishing rule, or is negative, the confirm names the current and the new values per operation and offers *Keep stock to leave*, which writes feeds and speeds only. A parameter driven by a formula or another parameter is named too ("Ramp feed is linked to tool_feedPlunge and will become a fixed number"). A confirm with something to say no longer times out after 4 s; it stays until Confirm or Cancel.
+
+**Two operations with the same name in one setup both show.** Operations were keyed by setup and name, so a second "Finish" was dropped and Apply could reach the wrong one. They are now keyed by setup, name and Fusion's operation id (their position among the same-named operations when Fusion gives no id). An id that could mean two operations finds neither. Pass and geometry overrides saved under the old key move to the new one the first time the operation is read.
+
+**Revert is checked.** Every parameter is read back after it is restored. One that Fusion refused, or that reads back differently, is named with what it holds now, and Revert no longer reports success for it. A failed Apply that could not be put back completely says so too. Revert is refused in any document but the one the Apply was made in, and stays available for when you switch back.
+
+**Single-depth operations.** A 2D adaptive or pocket with Multiple Depths off has no stepdown to read. The payload marks it single depth and the panel says "Single-depth operation: enter the cut depth under Current" in place of "No result: Stepdown unknown". The depth you enter is saved per operation with the other overrides, is always kept, and is never written to Fusion. The depth is not derived from the top and bottom heights.
+
+**Widen the ramp helix (opt-in).** When an operation's minimum ramp diameter is under the tool diameter, the confirm offers "Also widen the ramp helix to Ø 2×D (minimum Ø 1.25×D)", unticked. Ticked, Apply writes `helicalRampDiameter` (left alone when already that wide) and `minimumRampDiameter`, with a ramp feed recalculated for the wider helix, and lists them with the other parameters. Apply stays available on such an operation even when its feeds are already in Fusion.
+
+**Flute count warning.** When a tool description states a flute count ("3 FLUTE", "3-FLUTE", "3FL") that differs from the count in the tool library, the card and the bulk row show a warning and the confirm repeats it. The library count is still the one used; type the real count on the card to override it.
+
+**Fixed: a width or depth typed under Current was sent to Fusion** even when the operation has no stepover or stepdown parameter to hold it, so Apply refused the whole operation.
+
 **Fixed: the ramp chip was overstated.** The ramp model multiplied the feed by (Ø helix + D) ÷ Ø helix, the feed-at-the-wall correction. That converts a feed stated at the contour; it doesn't change the chip. A helical ramp cuts full width from solid, and between two teeth the whole tool moves by the centre feed per tooth, so that is the thickest chip at any helix diameter (a tooth-path simulation in the tests checks it). Ramp feeds were 1.4 to 2.6 times too slow and the reported "chip at the wall" too big by the same factor, so *Min ramp chip* passed ramps thinner than it claimed. Ramp feeds now come out faster, and the chip shown is the real one.
 
 **Min ramp chip defaults to half the max chip (was 80 %)**, now that it measures the real chip (0.025 mm for a 1/4" tool in wrought aluminium).

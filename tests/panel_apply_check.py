@@ -1,0 +1,188 @@
+"""Drive web/panel.html headless against a fake Fusion bridge: confirm box, Apply, the
+written report, Copy report and Revert. Needs Playwright (pip install playwright;
+playwright install chromium), so pytest doesn't collect it. Run it by hand:
+
+    python tests/panel_apply_check.py
+
+It prints what it saw and exits non-zero on a failed check or a JavaScript error. The op
+payloads come from cam_mapping.build_payload, so they have the shape the add-in sends. The
+bridge is a stub: this checks the panel, not Fusion.
+"""
+import json
+import os
+import pathlib
+import sys
+
+HERE = pathlib.Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(ROOT / 'commands' / 'optimizer'))
+import cam_mapping  # noqa: E402  (pure module: no adsk needed)
+
+TOOL = {'tool_diameter': ('6.35 mm', 0.635, True), 'tool_numberOfFlutes': ('1', 1, True),
+        'tool_fluteLength': ('19 mm', 1.9, True), 'tool_bodyLength': ('24 mm', 2.4, True),
+        'tool_number': ('3', 3, True), 'tool_description': ("'3 FLUTE 1/4\" FLAT END MILL'", '', True)}
+ROUGH = {'tool_spindleSpeed': ('18000 rpm', 18000.0, True), 'tool_feedCutting': ('62.in/min', 1574.8, True),
+         'optimalLoad': ('1 mm', 0.1, True), 'maximumStepdown': ('6 mm', 0.6, True),
+         'doMultipleDepths': ('true', True, True),
+         'tool_feedRamp': ('tool_feedPlunge', 250.0, True), 'tool_rampSpindleSpeed': ('18000 rpm', 18000.0, True),
+         'rampAngle': ('2deg', 2.0, True), 'rampType': ("'helix'", 'helix', True),
+         'helicalRampDiameter': ('Math.max((tool_diameter - 2 * tool_cornerRadius) * 0.95, tool_diameter * 0.25)', 0.60325, True),
+         'minimumRampDiameter': ('4 mm', 0.4, True),
+         'useStockToLeave': ('true', True, True), 'stockToLeave': ('0.25 mm', 0.025, True),
+         'verticalStockToLeave': ('0 mm', 0.0, True)}
+FINISH = {'tool_spindleSpeed': ('18000 rpm', 18000.0, True), 'tool_feedCutting': ('1500 mm/min', 1500.0, True),
+          'stepover': ('tool_diameter * 0.5', 0.0, False), 'maximumStepdown': ('6 mm', 0.6, True),
+          'useStockToLeave': ('true', True, True), 'stockToLeave': ('-0.02 mm', -0.002, True),
+          'verticalStockToLeave': ('0 mm', 0.0, True)}
+SINGLE = dict(ROUGH, doMultipleDepths=('false', False, True), maximumStepdown=('6 mm', 0.6, False))
+
+
+def payload(strategy, rows, name, op_id):
+    p = cam_mapping.build_payload(strategy, rows, TOOL, op_name=name, material='Aluminium (wrought)')
+    p.update(setup='Setup1', id=op_id, preset=None)
+    return p
+
+
+OPS = [payload('adaptive', ROUGH, 'Rough', 'Setup1␟Rough␟#1'),
+       payload('contour2d', FINISH, 'Finish', 'Setup1␟Finish␟#2'),
+       payload('contour2d', FINISH, 'Finish', 'Setup1␟Finish␟#3'),
+       payload('adaptive2d', SINGLE, 'Pocket one depth', 'Setup1␟Pocket one depth␟#4')]
+
+STUB = """
+window.__calls = []; window.__clip = null;
+window.adsk = { fusionSendData: (action, json) => {
+  const OPS = %s, data = json ? JSON.parse(json) : {};
+  window.__calls.push([action, data]);
+  if (action === 'getLimits') return JSON.stringify(window.__limits || {});
+  if (action === 'saveLimits') { window.__limits = data.items; return JSON.stringify({ ok: true }); }
+  if (action === 'readOps') return JSON.stringify({ ok: true, ops: OPS });
+  if (action === 'apply') return JSON.stringify({ ok: true, applied: data.items.length, failed: 0, generating: true, canRevert: true,
+    results: data.items.map(it => ({ id: it.id, ok: true, written: [
+      { name: 'tool_spindleSpeed', old: '18000 rpm', new: Math.floor(it.n) + ' rpm', oldValue: 18000, unit: 'rpm' },
+      { name: 'tool_feedCutting', old: '62.in/min', new: Math.floor(it.vf) + ' mm/min', oldValue: 1574.8, unit: 'mm/min' }] })) });
+  if (action === 'revert') return JSON.stringify({ ok: false, reverted: 1, failed: 1, generating: true, reason: '1 of 2 operations did not go back completely.',
+    results: [{ id: 'a', operation: 'Rough', ok: true, problems: [], written: [{ name: 'tool_spindleSpeed', old: '24000 rpm', new: '18000 rpm' }] },
+              { id: 'b', operation: 'Finish', ok: false, written: [], problems: ['stockToLeave should be back at "-0.02 mm" but reads "0 mm"'] }] });
+  return JSON.stringify({ ok: true });
+}};
+""" % json.dumps(OPS)
+
+FAILS = []
+
+
+def check(what, ok, detail=''):
+    print(('ok    ' if ok else 'FAIL  ') + what + (f'   [{detail}]' if detail and not ok else ''))
+    if not ok:
+        FAILS.append(what)
+
+
+def main():
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page(viewport={'width': 420, 'height': 1500})
+        errs = []
+        page.on('pageerror', lambda e: errs.append(str(e)))
+        page.on('console', lambda m: m.type == 'error' and errs.append(m.text))
+        page.add_init_script(STUB)
+        page.goto((ROOT / 'web' / 'panel.html').as_uri())
+        page.wait_for_timeout(1500)
+        box = lambda: page.inner_text('#applybox') if page.is_visible('#applybox') else ''
+        calls = lambda action: [d for a, d in page.evaluate('window.__calls') if a == action]
+
+        # --- card: flute mismatch chip (library 1, description says 3)
+        check('card shows the flute mismatch chip', page.is_visible('#flchip'), page.inner_text('#opmeta'))
+
+        # --- one op, rough: linked ramp feed named, widen offered unchecked
+        page.click('#apply')
+        t = box()
+        print('--- confirm (Rough)\n' + t)
+        check('confirm names the linked ramp feed', 'Ramp feed is linked to tool_feedPlunge and will become a fixed number' in t, t)
+        check('widen box is offered, unchecked', page.is_visible('#widenChk') and not page.is_checked('#widenChk'))
+        page.wait_for_timeout(4500)
+        check('a confirm with content does not time out', page.inner_text('#apply').startswith('Confirm'))
+        page.check('#widenChk')
+        t = box()
+        print('--- confirm, widen ticked\n' + t)
+        check('widen names the new diameters', '12.7' in t and '7.938' in t, t)
+        page.click('#apply')
+        page.wait_for_timeout(600)
+        item = calls('apply')[-1]['items'][0]
+        check('apply item carries widenRamp and a ramp feed', item.get('widenRamp') is True and item.get('rampVf', 0) > 0, item)
+        check('apply item id is the unique id', item['id'] == 'Setup1␟Rough␟#1', item['id'])
+        t = box()
+        print('--- report\n' + t)
+        check('report lists parameter, old -> new', 'Spindle speed: 18000 rpm →' in t and 'Cutting feed: 62.in/min (= 1574.8 mm/min) →' in t, t)
+        page.evaluate("navigator.clipboard.writeText = t => { window.__clip = t; return Promise.resolve(); }")
+        page.click('#applybox [data-act=copy]')
+        page.wait_for_timeout(200)
+        clip = page.evaluate('window.__clip') or ''
+        print('--- copied\n' + clip)
+        check('copy report is a table with tool and binding limit',
+              'Operation' in clip and 'Limited by' in clip and 'T3 3 FLUTE' in clip and '18000 rpm -> ' in clip, clip)
+        page.evaluate("navigator.clipboard.writeText = () => Promise.reject(new Error('denied')); document.execCommand = () => false")
+        page.click('#applybox [data-act=copy]')
+        page.wait_for_timeout(200)
+        check('clipboard refused: the text is shown to copy by hand',
+              page.is_visible('#reportText') and 'Operation' in page.input_value('#reportText'))
+
+        # --- revert: per-parameter problems are shown
+        page.click('#revert')
+        page.wait_for_timeout(600)
+        t = box() + ' | ' + page.inner_text('#msg')
+        print('--- revert\n' + t)
+        check('revert reports the parameter that did not go back', 'stockToLeave should be back at' in t, t)
+
+        # --- bulk: both ops named "Finish" are there; negative stock warned; keep skips it
+        page.click('#tabAll')
+        page.wait_for_timeout(2500)
+        names = page.eval_on_selector_all('#btbody td.name', 'els => els.map(e => e.textContent)')
+        check('both same-named operations are listed', names.count('Finish') == 2, names)
+        check('bulk rows show the flute chip', page.locator('#btbody td.flchip').count() >= 1)
+        page.click('#apply')
+        t = box()
+        print('--- confirm (bulk)\n' + t)
+        check('confirm warns about the negative stock to leave', 'Stock to leave is radial -0.02' in t and 'negative' in t, t)
+        keeps = page.locator('#applybox input[data-keep]')
+        check('one keep box per finish op', keeps.count() == 2, keeps.count())
+        keeps.nth(0).check()
+        page.click('#apply')
+        page.wait_for_timeout(600)
+        items = {i['id']: i for i in calls('apply')[-1]['items']}
+        check('keep stock to leave is sent for the ticked op only',
+              items.get('Setup1␟Finish␟#2', {}).get('keepStock') is True and 'keepStock' not in items.get('Setup1␟Finish␟#3', {}), items)
+        check('no item was sent with widenRamp unasked', not any(i.get('widenRamp') for i in items.values()))
+
+        # --- single depth: message, and the typed depth is remembered and never written
+        page.click('#tabOne')
+        for _ in range(8):
+            if page.inner_text('#opname') == 'Pocket one depth':
+                break
+            page.click('#next')
+            page.wait_for_timeout(700)
+        t = page.inner_text('#verdict')
+        check('single-depth message', t.strip() == 'Single-depth operation: enter the cut depth under Current.', t)
+        page.fill('#c_ap', '4')
+        page.press('#c_ap', 'Tab')                 # blur fires the change
+        page.wait_for_timeout(1500)
+        check('a typed depth gives a result', page.inner_text('#o_vf').strip() not in ('', '–'), page.inner_text('#verdict'))
+        saved = (page.evaluate('window.__limits') or {}).get('__working', {}).get('helix', {})
+        check('the depth is stored in the overrides', saved.get('geom:Setup1␟Pocket one depth␟#4', {}).get('ap') == 4, saved)
+        page.click('#apply')
+        print('--- confirm (single depth)\n' + box(), '| button:', page.inner_text('#apply'))
+        if page.inner_text('#apply').startswith('Confirm'):
+            page.click('#apply')
+        page.wait_for_timeout(600)
+        last = calls('apply')[-1]['items']
+        check('the typed depth is not written as a stepdown', len(last) == 1 and last[0]['id'].endswith('#4') and 'ap' not in last[0], last)
+
+        print('ERRORS:', errs)
+        check('no JavaScript errors', not errs, errs)
+        browser.close()
+    print(f'\n{len(FAILS)} failed' if FAILS else '\nall checks passed')
+    return 1 if FAILS else 0
+
+
+if __name__ == '__main__':
+    os.environ.setdefault('PYTHONIOENCODING', 'utf-8')
+    sys.exit(main())
