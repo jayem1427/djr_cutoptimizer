@@ -122,10 +122,21 @@
     return Math.min(vf, Math.max(cutVf, floor));
   }
 
+  /* Fastest centre feed (mm/min) the machine can hold round a helix of centre diameter dia (mm)
+     with accel mm/s² of axis acceleration: a circle at v mm/s needs v² / (dia/2) towards its
+     centre. accel blank = no cap (Infinity). */
+  function accelFeedCap(accel, dia) {
+    return pos(accel) && pos(dia) ? 60 * Math.sqrt(accel * dia / 2) : Infinity;
+  }
+
+  /* How far the machine itself gives (mm per N at the tool) for a stiffness in N/µm.
+     Blank stiffness = a rigid machine (0), so deflection is the tool's alone. */
+  function machineCompliance(stiffness) { return pos(stiffness) ? 1 / (stiffness * 1000) : 0; }
+
   /* Minutes to ramp down depth mm at a given descent rate. */
   function rampMinutes(depth, descentRate) { return pos(depth) && pos(descentRate) ? depth / descentRate : NaN; }
 
   return { ANGLE_STEP, ANGLE_MAX, ANGLE_MIN, ANGLE_CEIL_DEFAULT, PITCH_MAX_D, RAMP_CHIP_FRAC,
     maxPitch, minRampChip, evacuationRisk, pitch, descent, diameters, anglesToTry, chooseAngle,
-    minChipAtFullFeed, rampFz, capRampFeed, rampMinutes };
+    minChipAtFullFeed, rampFz, capRampFeed, accelFeedCap, machineCompliance, rampMinutes };
 });

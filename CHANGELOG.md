@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+Five guards against thin chips and optimistic limits. Blank fields keep the old behaviour, except the roughing floors, which are on by default.
+
+**Roughing floors (changes results).** A rough pass no longer gets a stepover under 5 % of the tool diameter or a chip under 40 % of *Max chip*. Before, a force-limited rough cut slid down to a 2 % stepover: a 3/8" adaptive at full flute depth came back with a 0.19 mm stepover and a chip at 19 % of the chart value. Now the optimizer takes depth off instead. If the stepdown is kept and no cut holds both floors, the result says so and names the stepdown that works (9.92 mm for that 3/8" tool at 30 N). Two new fields under *More limits*, *Min rough stepover* and *Min rough chip*, change the floors; 0 turns one off. Finish passes are not affected. A kept stepover is left as it is.
+
+**No chip-thinning credit on pockets and contours (changes results).** The feed per tooth used to go up to max chip ÷ sin φ on every path. That is right for an adaptive, which holds its engagement, and wrong for a 2D pocket or contour, whose corners and first pass cut much wider than the stepover. On those the feed per tooth now stops at *Max chip*. A pocket also has to hold the force limit at full width (stepover = tool diameter) at the chosen depth, so pockets come out shallower; the limit then reads *cutting force at full width*.
+
+**Runout (TIR).** New optional limit, in mm. With runout one tooth takes that much more per tooth and one that much less, so the max chip is checked at feed per tooth + runout and the min chip (and the min ramp chip) at feed per tooth − runout. Blank = ignored.
+
+**Machine stiffness.** New optional limit, in N/µm. Deflection was the carbide tool alone; with a stiffness set it is tool deflection + force ÷ stiffness, in the deflection shown and in the deflection limits. Blank = tool only.
+
+**Max acceleration.** New optional limit, in mm/s². Going round a helix of centre diameter Dh at feed v takes v² ÷ (Dh/2) of acceleration, so the ramp feed is capped at √(a·Dh/2). A helix so tight that the capped feed thins the chip under *Min ramp chip* is infeasible at that angle and diameter, and the reason names the acceleration limit. Blank = no cap.
+
 **Fixed: the ramp chip was overstated.** The ramp model multiplied the feed by (Ø helix + D) ÷ Ø helix, the feed-at-the-wall correction. That converts a feed stated at the contour; it doesn't change the chip. A helical ramp cuts full width from solid, and between two teeth the whole tool moves by the centre feed per tooth, so that is the thickest chip at any helix diameter (a tooth-path simulation in the tests checks it). Ramp feeds were 1.4 to 2.6 times too slow and the reported "chip at the wall" too big by the same factor, so *Min ramp chip* passed ramps thinner than it claimed. Ramp feeds now come out faster, and the chip shown is the real one.
 
 **Min ramp chip defaults to half the max chip (was 80 %)**, now that it measures the real chip (0.025 mm for a 1/4" tool in wrought aluminium).

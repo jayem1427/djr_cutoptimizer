@@ -212,6 +212,11 @@ canvas{ display:block; width:100%; height:128px; }
           <div class="r"><span></span><label class="chk"><input type="checkbox" id="usePow">Limit power</label></div>
           <div class="r"><label for="deflFinish" title="Deflection limit for wall and floor finishing passes">Finish deflection</label><div class="box"><input id="deflFinish" class="num" inputmode="decimal"><span>mm</span></div></div>
           <div class="r"><label for="clearance" title="Stock a wall finish leaves on the floor, and a floor finish leaves on the walls">Finish clearance</label><div class="box"><input id="clearance" class="num" inputmode="decimal"><span>mm</span></div></div>
+          <div class="r"><label for="tir" title="Runout of the tool in the collet (total indicator reading). One tooth cuts that much more per tooth and one that much less, so the max chip must hold at feed per tooth + runout and the min chip at feed per tooth − runout. Blank = ignored.">Runout (TIR)</label><div class="box"><input id="tir" class="num" inputmode="decimal"><span>mm</span></div></div>
+          <div class="r"><label for="stiffness" title="How stiff the machine is at the tool: push the spindle nose sideways with a known force and read the movement on an indicator. Deflection becomes tool deflection + force ÷ stiffness. Blank = the tool only.">Machine stiffness</label><div class="box"><input id="stiffness" class="num" inputmode="decimal"><span>N/µm</span></div></div>
+          <div class="r"><label for="accelMax" title="Your machine’s X/Y acceleration limit. Going round a helical ramp needs feed² ÷ helix radius of acceleration, so the ramp feed is capped at what the axes can hold; a helix too tight to keep the min ramp chip at that feed is skipped. Blank = no cap.">Max acceleration</label><div class="box"><input id="accelMax" class="num" inputmode="decimal"><span>mm/s²</span></div></div>
+          <div class="r"><label for="roughAeMin" title="Smallest stepover a roughing pass may be given, as a share of the tool diameter. When force binds the optimizer takes depth off instead of going thinner. It doesn’t apply to a stepover you keep. Blank = 5%; 0 = off.">Min rough stepover</label><div class="box"><input id="roughAeMin" class="num" inputmode="decimal"><span>% Ø</span></div></div>
+          <div class="r"><label for="roughChipMin" title="Thinnest chip a roughing pass may take, as a share of Max chip. When force binds the optimizer takes depth off instead of thinning the chip. Blank = 40%; 0 = off.">Min rough chip</label><div class="box"><input id="roughChipMin" class="num" inputmode="decimal"><span>% max</span></div></div>
           <div class="r"><label for="lsel">Profile</label><span class="matrow"><select id="lsel"></select><button type="button" class="btn" id="lsave">Save as…</button><button type="button" class="btn" id="ldel">Delete</button></span></div>
         </div>
       </details>
@@ -320,9 +325,9 @@ const MATERIALS = {
 const E_CARBIDE = 600000;   // N/mm², solid carbide (same as the calculator)
 const DEFAULT_MAT = "Aluminium (wrought)";
 const VERSION = "0.7.0";
-const LIMIT_FIELDS = ["Fmax","slopeMax","hexMax","hmMin","nmax","aePct","vfmax","deflMax","vcMin","vcMax","helixDefault","pmax","tmax","eta","deflFinish","clearance","feedReach","rampMax","rampChipMin"];
+const LIMIT_FIELDS = ["Fmax","slopeMax","hexMax","hmMin","nmax","aePct","vfmax","deflMax","vcMin","vcMax","helixDefault","pmax","tmax","eta","deflFinish","clearance","feedReach","rampMax","rampChipMin","tir","stiffness","accelMax","roughAeMin","roughChipMin"];
 const DEFAULT_LIMITS = { Fmax:30, slopeMax:2.5, hexMax:"", hmMin:"", nmax:24000, aePct:40, vfmax:"", deflMax:"", vcMin:"", vcMax:"", helixDefault:45, pmax:1.5, tmax:0.6, eta:0.8,
-  deflFinish:0.01, clearance:0.05, feedReach:"", rampMax:"", rampChipMin:"" };
+  deflFinish:0.01, clearance:0.05, feedReach:"", rampMax:"", rampChipMin:"", tir:"", stiffness:"", accelMax:"", roughAeMin:"", roughChipMin:"" };
 const DEFAULT_CLEARANCE = 0.05;
 const WORKING = "__working";          // auto-saved working limits; hidden from the profile list
 const STEP = 0.1;
@@ -386,8 +391,9 @@ function moreSummary(){
 function chipAuto(p){ const M = MATERIALS[materialFor(p)]; return { hexMax: M.hexD * p.tool.D, hmMin: M.hmMin }; }
 
 /* Tool deflection: carbide cantilever with an equivalent diameter of 0.8·D, loaded at the tip
-   by the PEAK tangential force (the calculator used the mean force; peak is the worst case). */
-function deflection(F, D, so){ const I = Math.PI * Math.pow(0.8*D, 4) / 64; return F * Math.pow(so, 3) / (3 * E_CARBIDE * I); }
+   by the PEAK tangential force (the calculator used the mean force; peak is the worst case).
+   With Machine stiffness (N/µm) set, the machine's own give under that force is added. */
+function deflection(F, D, so){ const I = Math.PI * Math.pow(0.8*D, 4) / 64; return F * Math.pow(so, 3) / (3 * E_CARBIDE * I) + F * RampPlan.machineCompliance(num("stiffness")); }
 function stickoutFor(p){
   const o = overrides["so:" + toolKey(p)];
   if(isFinite(o) && o > 0) return { so:o, assumed:false };
@@ -413,6 +419,7 @@ function effLimits(p, L){
   o.hmMinBase = o.hmMin; o.hmMin = RampPlan.minChipAtFullFeed(o.hmMin, L.feedReach);
   if(L.usePow && L.pmax){ o.Pmax = L.pmax; o.eta = L.eta || 1; }
   if(L.tmax > 0){ o.Tmax = L.tmax; o.eta = L.eta || 1; }
+  if(L.tir > 0) o.tir = L.tir;
   const dl = deflLimit(p, L);
   if(dl > 0){
     const Fd = dl / deflection(1, p.tool.D, stickoutFor(p).so);
@@ -420,7 +427,7 @@ function effLimits(p, L){
   }
   return o;
 }
-function limitName(key, Lo){ return key === "force" && Lo.deflBinds ? "deflection" : (CutOpt.LIMIT_LABEL[key] || key); }
+function limitName(key, Lo){ return key === "force" && Lo.deflBinds ? "deflection" : key === "forceFull" && Lo.deflBinds ? "deflection at full width" : (CutOpt.LIMIT_LABEL[key] || key); }
 
 /* ---------- profiles (Python JSON file in Fusion, localStorage elsewhere) ---------- */
 const LKEY = "djr-cutopt-profiles";
@@ -546,7 +553,9 @@ function currentCut(p, L){
    steeper ramp comes down. One lap may cut at most half the tool diameter deep, and the chip
    must stay at or above the min ramp chip, or the angle is infeasible.
    Fusion's 2° and a helix as wide as the tool are assumed when the operation doesn't say.
-   The helix is one smooth curve the machine holds at full feed, so Feed reached doesn't apply. */
+   The helix is one smooth curve the machine holds at full feed, so Feed reached doesn't apply.
+   With Max acceleration set, the feed is capped at what the axes can hold round each helix
+   (RampPlan.accelFeedCap); a helix whose capped chip falls under the min ramp chip is infeasible. */
 const RAMP_ANGLE_DEFAULT = 2;
 function rampGeom(p){
   const r = p.ramp || {}, D = p.tool.D;
@@ -560,11 +569,13 @@ function rampAt(t, Lo, dias, angle){
     const pitch = RampPlan.pitch(dia, angle);
     if(pitch > RampPlan.maxPitch(t.D) + 1e-9) return { skip: `one lap of the helix would cut ${g(pitch,2)} mm deep, over half the tool diameter` };
     let r;
-    try{ r = CutOpt.optimize(t, Lo, { aeLock: t.D, apLock: Math.max(pitch, 0.01) }); }
+    const cap = RampPlan.accelFeedCap(Lo.accelMax, dia), accel = cap < (Lo.vfmax > 0 ? Lo.vfmax : Infinity);
+    try{ r = CutOpt.optimize(t, accel ? Object.assign({}, Lo, { vfmax: cap }) : Lo, { aeLock: t.D, apLock: Math.max(pitch, 0.01) }); }
     catch(e){ return { skip: "the ramp couldn’t be optimized" }; }
-    if(!r.ok) return { skip: r.reason };
+    if(!r.ok) return { skip: accel && r.n > 0 && RampPlan.rampFz(cap, r.n, t.z) < Lo.rampChipFloor
+      ? `the max acceleration limit (${g(Lo.accelMax,3)} mm/s²) holds a Ø ${g(dia,3)} mm helix to ${f(cap,0)} mm/min, a ${g(RampPlan.rampFz(cap, r.n, t.z),2)} mm chip, under the min ramp chip` : r.reason };
     const vf = r.best.vf;
-    if(!out || vf < out.vf) out = { vf, edge: r.best, pitch, dia };
+    if(!out || vf < out.vf) out = { vf, edge: r.best, pitch, dia, accel: accel && r.best.bind === "feed" };
   }
   return out;
 }
@@ -577,19 +588,23 @@ function rampCut(p, L, best){
   const chipMin = RampPlan.minRampChip(Lo.hexMax, L.rampChipMin);
   /* The ramp is a full-width slot: average chip = 2/π of the thickest chip (the feed per tooth). */
   Lo.hmMin = Math.max(Lo.hmMinBase || 0, (chipMin || 0) * CutOpt.hmPerFz(t.D, t.D));
+  /* With runout one tooth cuts that much less, so the feed has to clear the min ramp chip by it. */
+  Lo.rampChipFloor = (chipMin || 0) + (Lo.tir || 0);
+  if(L.accelMax > 0) Lo.accelMax = L.accelMax;
+  if(Lo.tir > 0 && Lo.hexMax - Lo.tir < Lo.rampChipFloor) return { skip: `with ${g(Lo.tir,2)} mm of runout no feed keeps every tooth between the min ramp chip (${g(chipMin,2)} mm) and the max chip (${g(Lo.hexMax,2)} mm)` };
   const canAngle = !!(p.rampSrc.angle && !gm.assumedAngle);
   let skip = null;
   const pick = RampPlan.chooseAngle(gm.angle, canAngle ? (L.rampMax > 0 ? L.rampMax : "") : null, a => {
     const r = rampAt(t, Lo, dias, a);
     if(!r || r.skip){ skip = skip || (r && r.skip); return null; }
-    return { vf: RampPlan.capRampFeed(r.vf, best.vf, chipMin, best.n, t.z), raw: r };
+    return { vf: RampPlan.capRampFeed(r.vf, best.vf, Lo.rampChipFloor, best.n, t.z), raw: r };
   });
   if(!pick) return { skip: skip || "the ramp couldn’t be optimized" };
   const r = pick.result.raw, capped = pick.vf < r.vf - 1e-9, lifted = capped && pick.vf > best.vf + 1e-9;
   return { vf: pick.vf, n: best.n, edge: r.edge, pitch: r.pitch, gm, dia: r.dia, angle: pick.angle, chipMin,
     chip: RampPlan.rampFz(pick.vf, best.n, t.z),
     angleChanged: Math.abs(pick.angle - gm.angle) > 1e-6, descent: pick.descent,
-    bindLabel: lifted ? "the min ramp chip (above the cutting feed)" : capped ? "the cutting feed" : limitName(r.edge.bind, Lo) };
+    bindLabel: lifted ? "the min ramp chip (above the cutting feed)" : capped ? "the cutting feed" : r.accel ? "max acceleration round the helix" : limitName(r.edge.bind, Lo) };
 }
 /* The ramp as programmed now: how fast it descends and its chip (at the ramp's own rpm). */
 function currentRamp(p, L){
@@ -612,7 +627,8 @@ function currentRamp(p, L){
 function optimizeOp(p, L, bulk){
   const t = toolOf(p, L), { ae, ap } = currentGeom(p);
   const k = keeps(p), fin = isFinish(p);
-  const opts = { apMax: t.fluteLen || undefined };
+  const opts = { apMax: t.fluteLen || undefined, kind: p.kind, rough: !fin,
+    roughAeFrac: L.roughAeMin >= 0 ? L.roughAeMin / 100 : undefined, roughHexFrac: L.roughChipMin >= 0 ? L.roughChipMin / 100 : undefined };
   /* Max stepover (% of D), and on an adaptive Fusion's own cap: optimal load + load deviation
      must stay under 99 % of D. Neither applies to a kept stepover or a slot. */
   const aeCaps = [t.D];

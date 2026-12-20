@@ -142,9 +142,16 @@
   /* ---------- optimizer ---------- */
 
   const LIMIT_LABEL = {
-    force: "cutting force", slope: "force slope", feed: "feed rate", power: "spindle power", torque: "spindle torque",
+    force: "cutting force", forceFull: "cutting force at full width", slope: "force slope", feed: "feed rate", power: "spindle power", torque: "spindle torque",
     hexMax: "max chip thickness", hmMin: "min chip thickness", vc: "cutting speed", rpm: "spindle speed"
   };
+
+  /** Rough-pass floors: thinner stepovers and chips than these rub more than they cut. */
+  const ROUGH_AE_FRAC = 0.05, ROUGH_HEX_FRAC = 0.40;
+  /** Path kinds whose corners and first pass see far more engagement than the stepover. */
+  const NO_THINNING_KINDS = ["pocket", "contour"];
+  /** A share given in opts (0 = off), else its default. */
+  const frac = (v, dflt) => isNum(v) && v >= 0 ? v : dflt;
 
   function normTool(t) {
     return {
@@ -198,12 +205,19 @@
    * Best feed per tooth at one (ae, ap): the largest fz every limit allows.
    * Force, slope, power and torque scale exactly with fz^(1−mc), so one force curve at a
    * reference feed is enough.
+   * L.tir (mm, optional) is the runout: one tooth cuts fz + tir and one fz − tir, so the max
+   * chip must hold at the first and every min chip at the second.
+   * X (optional): { noThin, fullWidth, hexFloor }. noThin gives no chip-thinning credit (max
+   * chip checked as if the cut were full width); fullWidth also holds Fmax at ae = D at this
+   * depth; hexFloor is the thinnest max chip (mm) a rough pass may take.
    */
-  function evaluate(tool, L, n, ae, ap, stepDeg) {
+  function evaluate(tool, L, n, ae, ap, stepDeg, X) {
     const { D, z, helix, kc1, mc, rake, kappa } = tool;
     const e = 1 / (1 - mc);
     const hmK = hmPerFz(D, ae, kappa), hexK = hexPerFz(D, ae, kappa);
     const kc0 = kcAt(kc1, mc, rake, FZ_REF * hmK);
+    const tir = pos(L.tir) ? L.tir : 0;
+    const noThin = !!(X && X.noThin), fullWidth = !!(X && X.fullWidth) && ae < D * (1 - 1e-9);
     const caps = [];
     let stats0 = null;
     if (pos(L.Fmax) || pos(L.slopeMax)) {
@@ -214,6 +228,11 @@
         if (slope0 > 0) caps.push(["slope", FZ_REF * Math.pow(L.slopeMax / slope0, e)]);
       }
     }
+    if (fullWidth && pos(L.Fmax)) {
+      const kcF = kcAt(kc1, mc, rake, FZ_REF * hmPerFz(D, D, kappa));
+      const peakF = forceStats(forceCurve(D, z, helix, D, ap, FZ_REF, kcF, stepDeg), stepDeg).peak;
+      if (peakF > 0) caps.push(["forceFull", FZ_REF * Math.pow(L.Fmax / peakF, e)]);
+    }
     if (pos(L.vfmax)) caps.push(["feed", L.vfmax / (z * n)]);
     const Pc0 = ae * ap * FZ_REF * z * n * kc0 / 60e6, eta = pos(L.eta) ? L.eta : 1;
     if (pos(L.Pmax)) caps.push(["power", FZ_REF * Math.pow(L.Pmax * eta / Pc0, e)]);
@@ -222,13 +241,14 @@
       const Mc0 = Pc0 * 30e3 / (Math.PI * n);
       caps.push(["torque", FZ_REF * Math.pow(L.Tmax * eta / Mc0, e)]);
     }
-    if (pos(L.hexMax)) caps.push(["hexMax", L.hexMax / hexK]);
+    if (pos(L.hexMax)) caps.push(["hexMax", L.hexMax / (noThin ? hexPerFz(D, D, kappa) : hexK) - tir]);
     if (!caps.length) return { ae, ap, feasible: false, bind: "none", fz: NaN, Q: 0 };
     let bind = caps[0][0], fz = caps[0][1];
     for (const [k, v] of caps) if (v < fz) { fz = v; bind = k; }
-    const fzLow = pos(L.hmMin) ? L.hmMin / hmK : 0;
-    if (!(fz >= fzLow)) return { ae, ap, feasible: false, bind, fz, fzLow, Q: 0 };
-    return { ae, ap, feasible: true, bind, fz, fzLow, Q: ae * ap * fz * z * n / 1000 };
+    let fzLow = pos(L.hmMin) ? L.hmMin / hmK + tir : 0, low = "hmMin";
+    if (X && pos(X.hexFloor) && X.hexFloor / hexK > fzLow) { fzLow = X.hexFloor / hexK; low = "roughChip"; }
+    if (!(fz >= fzLow)) return { ae, ap, feasible: false, bind, low, fz, fzLow, Q: 0 };
+    return { ae, ap, feasible: true, bind, low, fz, fzLow, Q: ae * ap * fz * z * n / 1000 };
   }
 
   function linspace(a, b, k) {
@@ -255,8 +275,16 @@
    * Maximize removal rate Q over (n, fz, ae, ap).
    *
    * tool:   { D, z, helix, kc1, mc, rake, kappa, fluteLen }
-   * limits: { nmax, vfmax, Fmax, slopeMax, Pmax (motor kW), Tmax (motor N·m), eta, hexMax, hmMin, vcMin, vcMax }
-   * opts:   { aeLock, apLock, aeMin, aeMax, apMin, apMax, nAe, nAp, gridStep, refineStep, verifyStep }
+   * limits: { nmax, vfmax, Fmax, slopeMax, Pmax (motor kW), Tmax (motor N·m), eta, hexMax, hmMin, vcMin, vcMax,
+   *           tir (runout, mm) }
+   * opts:   { aeLock, apLock, aeMin, aeMax, apMin, apMax, nAe, nAp, gridStep, refineStep, verifyStep,
+   *           rough, roughAeFrac, roughHexFrac, kind }
+   *
+   * opts.rough: a roughing pass. The stepover is floored at roughAeFrac·D (default 0.05) and the
+   * max chip at roughHexFrac·hexMax (default 0.40), so a binding limit takes depth off instead
+   * of thinning the cut. 0 switches a floor off. A locked stepover is kept as it is.
+   * opts.kind "pocket" or "contour": no chip-thinning credit (fz ≤ hexMax); a pocket also holds
+   * Fmax at full width (ae = D) at the chosen depth.
    *
    * Returns { ok, reason?, n, vc, best, grid: { ae[], ap[], cells[i][j] }, pitch, smoothDepths, snapped }.
    */
@@ -279,7 +307,14 @@
 
     const D = tool.D;
     const gridStep = opts.gridStep || 0.25, refineStep = opts.refineStep || 0.1, verifyStep = opts.verifyStep || 0.05;
-    const aeMin = pos(opts.aeMin) ? opts.aeMin : 0.02 * D, aeMax = Math.min(pos(opts.aeMax) ? opts.aeMax : D, D);
+    const rough = !!opts.rough;
+    const aeFrac = rough ? frac(opts.roughAeFrac, ROUGH_AE_FRAC) : 0, hexFrac = rough ? frac(opts.roughHexFrac, ROUGH_HEX_FRAC) : 0;
+    const aeMax = Math.min(pos(opts.aeMax) ? opts.aeMax : D, D);
+    const aeMin = Math.min(pos(opts.aeMin) ? opts.aeMin : Math.max(0.02, aeFrac) * D, aeMax);
+    const kind = String(opts.kind || "").toLowerCase();
+    const X = { noThin: NO_THINNING_KINDS.includes(kind), fullWidth: kind === "pocket",
+      hexFloor: hexFrac > 0 && pos(L.hexMax) ? hexFrac * L.hexMax : 0 };
+    const ev = (ae, ap, step) => evaluate(tool, L, n, ae, ap, step, X);
     const apMax = pos(opts.apMax) ? opts.apMax : (tool.fluteLen || 3 * D);
     const apMin = Math.min(pos(opts.apMin) ? opts.apMin : 0.1 * D, apMax);
     const aeLock = pos(opts.aeLock) ? Math.min(opts.aeLock, D) : null;
@@ -289,19 +324,36 @@
     const aps = apLock ? [apLock] : linspace(apMin, apMax, opts.nAp || 30);
 
     // 1. coarse grid
-    const cells = aes.map(ae => aps.map(ap => evaluate(tool, L, n, ae, ap, gridStep)));
+    const cells = aes.map(ae => aps.map(ap => ev(ae, ap, gridStep)));
     let bi = -1, bj = -1, bestQ = 0;
     cells.forEach((row, i) => row.forEach((c, j) => { if (c.feasible && c.Q > bestQ) { bestQ = c.Q; bi = i; bj = j; } }));
 
     if (bi < 0) {
       const tally = {};
-      cells.forEach(row => row.forEach(c => { tally[c.bind] = (tally[c.bind] || 0) + 1; }));
+      let floorHits = 0, total = 0;
+      cells.forEach(row => row.forEach(c => { tally[c.bind] = (tally[c.bind] || 0) + 1; total++; if (c.low === "roughChip") floorHits++; }));
       const worst = Object.keys(tally).sort((a, b) => tally[b] - tally[a])[0];
       const lim = LIMIT_LABEL[worst] || worst;
+      const extra = { n, vc, grid: { ae: aes, ap: aps, cells } };
+      const runout = pos(L.tir) ? ` (with ${L.tir} mm of runout, one tooth cuts that much less)` : "";
+      if (floorHits * 2 >= total) {
+        // A rough floor is what fails. With a locked depth, say which depth would work.
+        let hint = apLock ? "" : " Raise the limit or use a different tool.";
+        if (apLock) {
+          const o = Object.assign({}, opts, { apLock: undefined, apMax: apLock });
+          const r = apLock > apMin ? optimize(toolIn, limits, o) : null;
+          hint = r && r.ok ? ` A stepdown of ${r.best.ap.toFixed(2)} mm or less works: reduce the stepdown rather than thin the cut.`
+            : " Reduce the stepdown, raise the limit or use a different tool.";
+        }
+        return Object.assign(fail(
+          `No feasible cut: at ${apLock ? "a stepdown of " + (+apLock.toFixed(3)) + " mm" : "every depth tried"} the ${lim} limit forces a rough chip under ` +
+          `${X.hexFloor.toFixed(3)} mm (${Math.round(hexFrac * 100)}% of the max chip)${aeLock ? "" : ` at every stepover from ${+(aeMin / D * 100).toFixed(1)}% of the tool diameter up`}.` + hint),
+          extra, { floor: "roughChip" });
+      }
       return Object.assign(fail(
-        `No feasible cut: the ${lim} limit forces chips thinner than the ${L.hmMin} mm minimum chip thickness at every stepover and depth tried. ` +
+        `No feasible cut: the ${lim} limit forces chips thinner than the ${+(+L.hmMin).toFixed(4)} mm minimum chip thickness${runout} at every stepover and depth tried. ` +
         `Raise the ${lim} limit, lower the minimum chip thickness, or use a different tool.`),
-        { n, vc, grid: { ae: aes, ap: aps, cells } });
+        extra);
     }
 
     // 2. refine around the best grid point
@@ -314,7 +366,7 @@
       const rp = apLock ? [apLock] : linspace(apLo, apHi, 9);
       let ci = 0, cj = 0;
       ra.forEach((ae, i) => rp.forEach((ap, j) => {
-        const c = evaluate(tool, L, n, ae, ap, refineStep);
+        const c = ev(ae, ap, refineStep);
         if (c.feasible && c.Q > best.Q * (1 + 1e-12)) { best = c; ci = i; cj = j; }
       }));
       if (!aeLock) [aeLo, aeHi] = around(ra, ci);
@@ -327,7 +379,7 @@
     if (isFinite(pitch)) for (let m = 1; m * pitch <= apMax * (1 + 1e-9) && m < 50; m++) smoothDepths.push(m * pitch);
     let snapped = null;
     if (!apLock && smoothDepths.length) {
-      const verified = evaluate(tool, L, n, best.ae, best.ap, verifyStep);
+      const verified = ev(best.ae, best.ap, verifyStep);
       const target = verified.feasible ? verified.Q : best.Q;
       // Force is smooth just *below* m·pitch and jumps to the full entry slope the moment
       // the depth passes it, so aim a depth tolerance under each multiple.
@@ -339,28 +391,30 @@
         let cand = null;
         const scan = aeLock ? [aeLock] : logspace(aeMin, aeMax, 30);
         let si = 0;
-        scan.forEach((ae, i) => { const c = evaluate(tool, L, n, ae, d, refineStep); if (c.feasible && (!cand || c.Q > cand.Q)) { cand = c; si = i; } });
+        scan.forEach((ae, i) => { const c = ev(ae, d, refineStep); if (c.feasible && (!cand || c.Q > cand.Q)) { cand = c; si = i; } });
         if (!cand) continue;
         if (!aeLock) {
           const fine = logspace(scan[Math.max(0, si - 1)], scan[Math.min(scan.length - 1, si + 1)], 15);
-          fine.forEach(ae => { const c = evaluate(tool, L, n, ae, d, refineStep); if (c.feasible && c.Q > cand.Q) cand = c; });
+          fine.forEach(ae => { const c = ev(ae, d, refineStep); if (c.feasible && c.Q > cand.Q) cand = c; });
         }
-        const v = evaluate(tool, L, n, cand.ae, d, verifyStep);
+        const v = ev(cand.ae, d, verifyStep);
         if (v.feasible && v.Q >= 0.99 * target && (!snapped || v.Q > snapped.Q)) snapped = v;
       }
       if (snapped) best = snapped;
     }
 
     // 4. final fz from a fine force curve, so every limit holds at 0.05°
-    const fin = evaluate(tool, L, n, best.ae, best.ap, verifyStep);
+    const fin = ev(best.ae, best.ap, verifyStep);
     if (!fin.feasible) return fail("The best point failed its fine re-check. Try a looser limit or a finer grid.");
-    const fz = fin.fz * (1 - 1e-9);
+    // Shave the feed so no limit is beaten by rounding, but not below a floor it only just meets.
+    const fz = Math.max(fin.fz * (1 - 1e-9), fin.fzLow);
     const out = describe(tool, n, fin.ae, fin.ap, fz, verifyStep, L.apTol);
     out.bind = fin.bind;
     out.bindLabel = LIMIT_LABEL[fin.bind] || fin.bind;
+    if (X.fullWidth && fin.ae < D * (1 - 1e-9)) out.peakFull = describe(tool, n, D, fin.ap, fz, verifyStep, L.apTol).peak;
 
     return {
-      ok: true, n, vc, best: out,
+      ok: true, n, vc, best: out, floors: { aeMin, hexMin: X.hexFloor },
       grid: { ae: aes, ap: aps, cells },
       pitch, smoothDepths, snapped: !!snapped
     };
@@ -375,17 +429,18 @@
     over("feed", r.vf, L.vfmax);
     over("power", r.Pc / (pos(L.eta) ? L.eta : 1), L.Pmax);
     over("torque", r.Mc / (pos(L.eta) ? L.eta : 1), L.Tmax);
-    over("hexMax", r.hex, L.hexMax);
+    const tir = pos(L.tir) ? L.tir : 0, hexK = pos(r.fz) ? r.hex / r.fz : 0, hmK = pos(r.fz) ? r.hm / r.fz : 0;
+    over("hexMax", r.hex + tir * hexK, L.hexMax);
     over("rpm", n, L.nmax);
     over("vc", r.vc, L.vcMax);
-    if (pos(L.hmMin) && r.hm < L.hmMin * (1 - 1e-6)) bad.push({ limit: "hmMin", value: r.hm, max: L.hmMin });
+    if (pos(L.hmMin) && r.hm - tir * hmK < L.hmMin * (1 - 1e-6)) bad.push({ limit: "hmMin", value: r.hm - tir * hmK, max: L.hmMin });
     if (pos(L.vcMin) && r.vc < L.vcMin * (1 - 1e-6)) bad.push({ limit: "vcMin", value: r.vc, max: L.vcMin });
     return bad;
   }
 
   return {
-    VERSION: "1.1.0",
-    STRAIGHT_FLUTE_DEG, LIMIT_LABEL,
+    VERSION: "1.2.0",
+    STRAIGHT_FLUTE_DEG, LIMIT_LABEL, ROUGH_AE_FRAC, ROUGH_HEX_FRAC, NO_THINNING_KINDS,
     engagement, hmPerFz, hexPerFz, kcAt, flutePitch,
     AP_TOL, cutModel, forceCurve, forceStats, robustSlope, slopePerMs, slopeClosedForm,
     describe, evaluate, optimize, checkLimits, normTool

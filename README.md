@@ -88,6 +88,11 @@ A gain below ×1 is shown in amber. It means the current cut is over your limits
 | Feed reached | none | Share of the programmed feed your machine really reaches on adaptive paths (acceleration and jerk slow every arc). The min chip must hold at that feed, so the cut doesn't rub where the machine slows down. Blank = full feed. |
 | Max ramp angle | 3° when blank | Steepest helical ramp angle you allow (check your tool maker; 2–3° is common in aluminium). The panel tries angles from 0.5° up to it and keeps the fastest descent inside your limits. |
 | Min ramp chip | half the max chip when blank | Thinnest chip (feed per tooth) a helical ramp may take. Thinner chips rub, heat aluminium and weld it to the flutes. |
+| Runout (TIR) | none | Runout of the tool in the collet, in mm. One tooth cuts that much more per tooth and one that much less, so the max chip must hold at f<sub>z</sub> + TIR and the min chip at f<sub>z</sub> − TIR. Blank = ignored. |
+| Machine stiffness | none | Stiffness of the machine at the tool, in N/µm. Deflection becomes tool deflection + force ÷ stiffness. Blank = the tool only. |
+| Max acceleration | none | X/Y acceleration limit, in mm/s². A helical ramp of centre diameter D<sub>h</sub> is fed no faster than √(a·D<sub>h</sub>/2), and a helix too tight to keep *Min ramp chip* at that feed is skipped. Blank = no cap. |
+| Min rough stepover | 5% of Ø when blank | Smallest stepover a roughing pass may be given. When force binds, the optimizer takes depth off instead of going thinner. Not applied to a stepover you keep. 0 = off. |
+| Min rough chip | 40% of max chip when blank | Thinnest chip (h<sub>ex</sub>) a roughing pass may take. When force binds, the optimizer takes depth off instead. 0 = off. |
 | Finish deflection | 0.01 mm | Deflection limit for wall and floor finish passes (the tighter of this and Max deflection wins). |
 | Finish clearance | 0.05 mm | Stock a wall finish leaves on the floor, and a floor finish leaves on the walls. |
 
