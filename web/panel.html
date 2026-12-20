@@ -203,7 +203,8 @@ canvas{ display:block; width:100%; height:128px; }
           <div class="r"><label for="vcMin">Min surface speed</label><div class="box"><input id="vcMin" class="num" inputmode="decimal"><span>m/min</span></div></div>
           <div class="r"><label for="vcMax">Max surface speed</label><div class="box"><input id="vcMax" class="num" inputmode="decimal"><span>m/min</span></div></div>
           <div class="r"><label for="feedReach" title="Share of the programmed feed your machine really reaches on adaptive paths. Acceleration and jerk limits slow every arc and direction change, and the chip gets thinner there. The min chip must still hold at this feed. Blank = the full feed is reached.">Feed reached</label><div class="box"><input id="feedReach" class="num" inputmode="decimal"><span>%</span></div></div>
-          <div class="r"><label for="rampMax" title="Steepest helical ramp angle you allow (check the tool maker's figure; 2–3° is common for aluminium). Steeper descends faster. Blank = keep each operation's ramp angle.">Max ramp angle</label><div class="box"><input id="rampMax" class="num" inputmode="decimal"><span>deg</span></div></div>
+          <div class="r"><label for="rampMax" title="Steepest helical ramp angle you allow (check the tool maker's figure; 2–3° is common for aluminium). The optimizer picks the angle from 0.5° up to this that descends fastest inside your force, torque, power and chip limits, and brings steeper ramps down to it. Blank = 3°.">Max ramp angle</label><div class="box"><input id="rampMax" class="num" inputmode="decimal"><span>deg</span></div></div>
+          <div class="r"><label for="rampChipMin" title="Thinnest chip a helical ramp may take at the wall. Thinner chips rub, heat the aluminium and weld it to the flutes. Blank = 80% of the material's max chip.">Min ramp chip</label><div class="box"><input id="rampChipMin" class="num" inputmode="decimal"><span>mm</span></div></div>
           <div class="r"><label for="helixDefault">Helix if unknown</label><div class="box"><input id="helixDefault" class="num" inputmode="decimal"><span>deg</span></div></div>
           <div class="r"><label for="pmax">Spindle power</label><div class="box"><input id="pmax" class="num" inputmode="decimal"><span>kW</span></div></div>
           <div class="r"><label for="tmax" title="Your spindle's rated torque. VFD spindles have constant torque up to their rated speed. Leave blank for no limit.">Max spindle torque</label><div class="box"><input id="tmax" class="num" inputmode="decimal"><span>N·m</span></div></div>
@@ -319,9 +320,9 @@ const MATERIALS = {
 const E_CARBIDE = 600000;   // N/mm², solid carbide (same as the calculator)
 const DEFAULT_MAT = "Aluminium (wrought)";
 const VERSION = "0.7.0";
-const LIMIT_FIELDS = ["Fmax","slopeMax","hexMax","hmMin","nmax","aePct","vfmax","deflMax","vcMin","vcMax","helixDefault","pmax","tmax","eta","deflFinish","clearance","feedReach","rampMax"];
+const LIMIT_FIELDS = ["Fmax","slopeMax","hexMax","hmMin","nmax","aePct","vfmax","deflMax","vcMin","vcMax","helixDefault","pmax","tmax","eta","deflFinish","clearance","feedReach","rampMax","rampChipMin"];
 const DEFAULT_LIMITS = { Fmax:30, slopeMax:2.5, hexMax:"", hmMin:"", nmax:24000, aePct:40, vfmax:"", deflMax:"", vcMin:"", vcMax:"", helixDefault:35, pmax:1.5, tmax:0.6, eta:0.8,
-  deflFinish:0.01, clearance:0.05, feedReach:"", rampMax:"" };
+  deflFinish:0.01, clearance:0.05, feedReach:"", rampMax:"", rampChipMin:"" };
 const DEFAULT_CLEARANCE = 0.05;
 const WORKING = "__working";          // auto-saved working limits; hidden from the profile list
 const STEP = 0.1;
@@ -376,6 +377,7 @@ function moreSummary(){
   if(L.deflMax) parts.push(`deflection ≤ ${g(L.deflMax,2)}`);
   if(L.feedReach > 0 && L.feedReach < 100) parts.push(`feed reached ${f(L.feedReach,0)}%`);
   if(L.rampMax > 0) parts.push(`ramp ≤ ${g(L.rampMax,2)}°`);
+  if(L.rampChipMin > 0) parts.push(`ramp chip ≥ ${g(L.rampChipMin,2)}`);
   if(L.usePow && L.pmax) parts.push(`${g(L.pmax,2)} kW`);
   if(L.tmax > 0) parts.push(`${g(L.tmax,2)} N·m`);
   $("moresum").textContent = "More limits" + (parts.length ? ` · ${parts.join(" · ")}` : "");
@@ -538,7 +540,9 @@ function currentCut(p, L){
    faster, so the edge feed the model allows is scaled by Dh / (Dh + D). Never above the cutting feed.
    Fusion shrinks the helix down to minimumRampDiameter when there isn't room, so that diameter is
    checked too and the slower feed wins (a 6 mm helix with a 9.5 mm tool has a 2.6× wall multiplier).
-   With Max ramp angle set, steeper angles up to it are tried and the fastest descent wins.
+   Angles from 0.5° up to Max ramp angle (blank = 3°) are tried and the fastest descent wins; a
+   steeper ramp comes down. One lap may cut at most half the tool diameter deep, and the chip at
+   the wall must stay at or above the min ramp chip, or the angle is infeasible.
    Fusion's 2° and a helix as wide as the tool are assumed when the operation doesn't say.
    The helix is one smooth curve the machine holds at full feed, so Feed reached doesn't apply. */
 const RAMP_ANGLE_DEFAULT = 2;
@@ -552,6 +556,7 @@ function rampAt(t, Lo, dias, angle){
   let out = null;
   for(const dia of dias){
     const pitch = RampPlan.pitch(dia, angle), k = RampPlan.helixK(dia, t.D);
+    if(pitch > RampPlan.maxPitch(t.D) + 1e-9) return { skip: `one lap of the helix would cut ${g(pitch,2)} mm deep, over half the tool diameter` };
     /* Max feed is what the machine's axes can do: the centre feed. The edge may go 1/k faster. */
     const Ld = Lo.vfmax > 0 ? Object.assign({}, Lo, { vfmax: Lo.vfmax / k }) : Lo;
     let r;
@@ -569,17 +574,20 @@ function rampCut(p, L, best){
   if(type && !/heli/.test(type)) return { skip: `the ramp type is “${p.ramp.type}”; only helical ramps are modelled` };
   const t = toolOf(p, L), gm = rampGeom(p), dias = RampPlan.diameters(gm.dia, gm.minDia);
   const Lo = Object.assign({}, effLimits(p, L), { nmax: best.n });
-  Lo.hmMin = Lo.hmMinBase;
+  const chipMin = RampPlan.minRampChip(Lo.hexMax, L.rampChipMin);
+  /* The ramp is a full-width slot: average chip = 2/π of the chip at the wall. */
+  Lo.hmMin = Math.max(Lo.hmMinBase || 0, (chipMin || 0) * CutOpt.hmPerFz(t.D, t.D));
   const canAngle = !!(p.rampSrc.angle && !gm.assumedAngle);
   let skip = null;
-  const pick = RampPlan.chooseAngle(gm.angle, canAngle ? L.rampMax : null, a => {
+  const pick = RampPlan.chooseAngle(gm.angle, canAngle ? (L.rampMax > 0 ? L.rampMax : "") : null, a => {
     const r = rampAt(t, Lo, dias, a);
     if(!r || r.skip){ skip = skip || (r && r.skip); return null; }
     return { vf: Math.min(r.vf, best.vf), raw: r };
   });
   if(!pick) return { skip: skip || "the ramp couldn’t be optimized" };
   const r = pick.result.raw, capped = r.vf > best.vf;
-  return { vf: pick.vf, n: best.n, edge: r.edge, pitch: r.pitch, gm, k: r.k, dia: r.dia, angle: pick.angle,
+  return { vf: pick.vf, n: best.n, edge: r.edge, pitch: r.pitch, gm, k: r.k, dia: r.dia, angle: pick.angle, chipMin,
+    wallChip: pick.vf / r.k / (best.n * t.z),
     angleChanged: Math.abs(pick.angle - gm.angle) > 1e-6, descent: pick.descent,
     bindLabel: capped ? "the cutting feed" : limitName(r.edge.bind, Lo) };
 }
@@ -593,7 +601,9 @@ function currentRamp(p, L){
     try{
       const c = CutOpt.describe(CutOpt.normTool(t), n, t.D, Math.max(RampPlan.pitch(dia, gm.angle), 0.01), fz, STEP);
       out.hm = c.hm; out.fz = fz; out.k = k; out.dia = dia;
-      out.rubbing = c.hm < effLimits(p, L).hmMinBase * 0.995;
+      const Le = effLimits(p, L), chipMin = RampPlan.minRampChip(Le.hexMax, L.rampChipMin);
+      out.rubbing = c.hm < Le.hmMinBase * 0.995;
+      out.thin = !out.rubbing && chipMin > 0 && fz < chipMin * 0.995; out.chipMin = chipMin;
     }catch(e){}
   }
   return out;
@@ -808,6 +818,7 @@ function renderOne(){
       mark("c_d", dl > 0 && cur.defl > dl * 1.005, "deflection");
       if(over.length) v += ` The current cut is over your ${[...new Set(over)].join(", ")} limit.`;
       if(cr && cr.rubbing) v += ` The current ramp rubs: ${g(cr.hm,2)} mm chip at the wall.`;
+      else if(cr && cr.thin) v += ` The current ramp’s chip at the wall is ${g(cr.fz,2)} mm, under the ${g(cr.chipMin,2)} mm min ramp chip: thin chips heat aluminium and weld it to the flutes.`;
     } else v += " Couldn’t read the current cut fully, so there’s nothing to compare.";
     if(!(L.vfmax > 0) && b.ae <= 0.021 * p.tool.D) v += ` Stepover is at its 2% floor with a ${f(b.vf,0)} mm/min feed: set <b>Max feed</b> (More limits) to what your machine can really do.`;
     const rp = R.ramp;
@@ -815,7 +826,11 @@ function renderOne(){
       setCell("o_rf", f(rp.vf, 0)); if(isFinite(rp.descent)) setCell("o_rd", rp.descent, 2);
       const as = [rp.gm.assumedAngle && `${g(rp.gm.angle,2)}°`, rp.gm.assumedDia && `Ø ${g(rp.gm.dia,3)} mm`].filter(Boolean);
       v += ` Helix ramp: ${g(rp.angle,2)}° on Ø ${g(rp.dia,3)} mm descends ${g(rp.pitch,2)} mm a turn, fed as a slot that deep; limited by <b>${esc(rp.bindLabel)}</b>.`;
-      if(rp.angleChanged) v += ` Ramp angle ${g(rp.gm.angle,2)}° → <b>${g(rp.angle,2)}°</b> (your Max ramp angle allows it, and it goes down faster).`;
+      if(rp.angleChanged) v += ` Ramp angle ${g(rp.gm.angle,2)}° → <b>${g(rp.angle,2)}°</b> (${rp.angle < rp.gm.angle ? "inside your Max ramp angle and limits" : "the fastest descent inside your limits"}).`;
+      v += ` Chip at the wall ${g(rp.wallChip,2)} mm (min ${g(rp.chipMin,2)}).`;
+      const ev = RampPlan.evacuationRisk(currentGeom(p).ap, rp.gm.minDia || rp.gm.dia, p.tool.D);
+      if(ev && ev.includes("deep")) v += ` <b>Chip evacuation:</b> each ramp goes ${g(currentGeom(p).ap,2)} mm down a closed helix, deeper than the tool is wide. Chips trapped there get recut and weld aluminium: blow air or MQL down the hole, use a larger helix, or predrill.`;
+      if(ev && ev.includes("centre")) v += ` <b>Centre cutting:</b> the Ø ${g(rp.gm.minDia || rp.gm.dia,3)} mm helix is narrower than the tool, so the tool’s centre cuts at almost no surface speed, where aluminium welds first. Raise <i>Minimum ramp diameter</i> above ${g(p.tool.D,3)} mm.`;
       if(rp.gm.minDia && rp.dia === rp.gm.minDia) v += ` Checked at the Ø ${g(rp.gm.minDia,3)} mm minimum helix Fusion may shrink to.`;
       if(cr && cr.descent > 0 && rp.descent > cr.descent * 1.05) v += ` The ramp goes down ${f(rp.descent / cr.descent, 1)}× faster.`;
       if(as.length) v += ` (${as.join(" and ")} assumed: the operation didn’t say.)`;
