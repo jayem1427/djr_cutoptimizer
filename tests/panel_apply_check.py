@@ -101,6 +101,13 @@ def main():
         box = lambda: page.inner_text('#applybox') if page.is_visible('#applybox') else ''
         calls = lambda action: [d for a, d in page.evaluate('window.__calls') if a == action]
 
+        # --- blank Max tool deflection = 1% of the tool diameter, and it binds when force doesn't
+        check('auto deflection placeholder is 1% of D', page.get_attribute('#deflMax', 'placeholder') == '0.064',
+              page.get_attribute('#deflMax', 'placeholder'))
+        lo = page.evaluate("(() => { const L = Object.assign(readLimits(), { Fmax: 100000, deflMax: undefined }); const o = effLimits(ops[0], L);"
+                           " return { F: o.Fmax, binds: !!o.deflBinds, d: deflection(o.Fmax, ops[0].tool.D, stickoutFor(ops[0]).so) }; })()")
+        check('auto deflection turns into a force limit', lo['binds'] and abs(lo['d'] - 0.0635) < 1e-6, lo)
+
         # --- card: flute mismatch chip (library 1, description says 3)
         check('card shows the flute mismatch chip', page.is_visible('#flchip'), page.inner_text('#opmeta'))
 

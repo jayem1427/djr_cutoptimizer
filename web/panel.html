@@ -254,7 +254,7 @@ canvas{ display:block; width:100%; height:128px; }
           <div class="r" title="Share of the programmed feed your machine really reaches on adaptive paths. Acceleration and jerk limits slow every arc and direction change, and the chip gets thinner there. The min chip must still hold at this feed. Blank = the full feed is reached."><label for="feedReach">Feed actually reached</label><div class="box"><input id="feedReach" class="num" inputmode="decimal"><span>%</span></div></div>
           <div class="grp">Cut</div>
           <div class="r" title="Largest stepover the optimizer may choose, as a share of the tool diameter. It doesn't apply to slots or to a stepover you keep. On adaptives it also stays under Fusion's own cap. Adaptive clearing is meant to run light and fast; 40% is a common upper end."><label for="aePct">Max stepover</label><div class="box"><input id="aePct" class="num" inputmode="decimal"><span>% Ø</span></div></div>
-          <div class="r" title="How far the tool may bend at the peak force, from its stickout and diameter (plus the machine, when Machine stiffness is set). Blank = no limit on roughing."><label for="deflMax">Max tool deflection</label><div class="box"><input id="deflMax" class="num" inputmode="decimal"><span>mm</span></div></div>
+          <div class="r" title="How far the tool may bend at the peak force, from its stickout and diameter (plus the machine, when Machine stiffness is set). Blank = 1% of the tool diameter (shown in grey): enough for roughing, and it keeps the bending stress far from what breaks carbide."><label for="deflMax" id="deflLbl">Max tool deflection</label><div class="box"><input id="deflMax" class="num" inputmode="decimal"><span>mm</span></div></div>
           <div class="r" title="Lowest cutting (surface) speed at the tool's edge. Blank = no lower limit."><label for="vcMin">Min cutting speed</label><div class="box"><input id="vcMin" class="num" inputmode="decimal"><span>m/min</span></div></div>
           <div class="r" title="Highest cutting (surface) speed at the tool's edge. It caps the rpm on large tools. Blank = no upper limit."><label for="vcMax">Max cutting speed</label><div class="box"><input id="vcMax" class="num" inputmode="decimal"><span>m/min</span></div></div>
           <div class="r" title="Average chip below which the edge rubs instead of cutting. Blank = the typical rubbing threshold for the material (shown in grey)."><label for="hmMin" id="hmLbl">Min chip thickness</label><div class="box"><input id="hmMin" class="num" inputmode="decimal"><span>mm</span></div></div>
@@ -377,7 +377,7 @@ const MATERIALS = {
 };
 const E_CARBIDE = 600000;   // N/mm², solid carbide (same as the calculator)
 const DEFAULT_MAT = "Aluminium (wrought)";
-const VERSION = "0.9.0";
+const VERSION = "0.9.1";
 const LIMIT_FIELDS = ["Fmax","slopeMax","hexMax","hmMin","nmax","aePct","vfmax","deflMax","vcMin","vcMax","helixDefault","pmax","tmax","eta","deflFinish","clearance","feedReach","rampMax","rampChipMin","tir","stiffness","accelMax","roughAeMin","roughChipMin"];
 const DEFAULT_LIMITS = { Fmax:30, slopeMax:2.5, hexMax:"", hmMin:"", nmax:24000, aePct:40, vfmax:"", deflMax:"", vcMin:"", vcMax:"", helixDefault:45, pmax:1.5, tmax:0.6, eta:0.8,
   deflFinish:0.01, clearance:0.05, feedReach:"", rampMax:"", rampChipMin:"", tir:"", stiffness:"", accelMax:"", roughAeMin:"", roughChipMin:"" };
@@ -465,9 +465,12 @@ function stickoutFor(p){
 
 /* The limits the optimizer sees for one op: chip limits filled from the material table,
    and a deflection limit turned into the force it allows at this stickout. */
-/* The deflection limit for one op: the general one, tightened to Finish deflection on finish passes. */
+/* The deflection limit for one op: Max tool deflection (blank = 1% of the tool diameter), tightened to
+   Finish deflection on finish passes. */
+const DEFL_AUTO_FRAC = 0.01;
+function deflAuto(p){ return DEFL_AUTO_FRAC * p.tool.D; }
 function deflLimit(p, L){
-  const v = Math.min(L.deflMax > 0 ? L.deflMax : Infinity, isFinish(p) && L.deflFinish > 0 ? L.deflFinish : Infinity);
+  const v = Math.min(L.deflMax > 0 ? L.deflMax : deflAuto(p), isFinish(p) && L.deflFinish > 0 ? L.deflFinish : Infinity);
   return isFinite(v) ? v : undefined;
 }
 function clearanceOf(L){ return L.clearance >= 0 ? L.clearance : DEFAULT_CLEARANCE; }
@@ -964,6 +967,8 @@ function renderChipAuto(){
   $("hmMin").placeholder = g(a.hmMin, 2);
   $("hexLbl").textContent = $("hexMax").value ? "Max chip thickness" : "Max chip thickness · auto";
   $("hmLbl").textContent = $("hmMin").value ? "Min chip thickness" : "Min chip thickness · auto";
+  $("deflMax").placeholder = p ? g(deflAuto(p), 2) : "1% Ø";
+  $("deflLbl").textContent = $("deflMax").value ? "Max tool deflection" : "Max tool deflection · auto";
 }
 
 function setCell(id, v, s){ $(id).textContent = typeof v === "string" ? v : g(v, s); }

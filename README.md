@@ -6,7 +6,7 @@ Click an operation in the Manufacture browser, and a compact panel shows the cur
 
 **No Fusion?** The same model runs in your browser as a standalone calculator: **[jayem1427.github.io/cutcalculator](https://jayem1427.github.io/cutcalculator/)**. Enter a tool and a cut, set your limits, and press Optimize.
 
-> **Status: v0.9. Apply works in Fusion on a roughing operation** (checked on Windows). Finish passes, Revert and the other operation types are tested against a fake Fusion API only, and some CAM parameter names aren't verified on real operations yet. Apply reads every value back and puts an operation back if anything doesn't match, and **Revert** undoes the last Apply. Try it on a copy of a document first. See [Status](#status).
+> **Status: v0.9.1. Apply works in Fusion on a roughing operation** (checked on Windows). Finish passes, Revert and the other operation types are tested against a fake Fusion API only, and some CAM parameter names aren't verified on real operations yet. Apply reads every value back and puts an operation back if anything doesn't match, and **Revert** undoes the last Apply. Try it on a copy of a document first. See [Status](#status).
 
 | One operation | All selected |
 |---|---|
@@ -50,7 +50,7 @@ Tools and geometry are still assigned by hand in Fusion; the add-in only sets fe
 
 | Pass | Engagement | Deflection limit | Apply also sets |
 |---|---|---|---|
-| **Rough** | as above | Max tool deflection, if set | nothing else; stock to leave is unchanged |
+| **Rough** | as above | Max tool deflection (1% of Ø when blank) | nothing else; stock to leave is unchanged |
 | **Wall finish** | fixed: stepover = the radial stock the roughing leaves | Finish deflection (0.01 mm) | stock to leave **0 radial, 0.05 mm axial**: stays off the floor |
 | **Floor finish** | fixed: stepdown = the axial stock the roughing leaves | Finish deflection (0.01 mm) | stock to leave **0.05 mm radial, 0 axial**: stays off the walls |
 
@@ -127,7 +127,7 @@ The **Limits** section starts with **Profile** and **Material**, then the two li
 | Limit | Default | What it means |
 |---|---|---|
 | Max stepover | 40% of Ø | The largest stepover the optimizer may choose; it doesn't touch a stepover you keep, or slots. On adaptives it also stays under Fusion's own cap (optimal load + load deviation ≤ 99% of Ø). Without it, generous force limits let the optimizer pick near full-width cuts. |
-| Max tool deflection | none | Tool deflection at the peak force (see *How it works*). |
+| Max tool deflection | 1% of Ø when blank | Tool deflection at the peak force (see *How it works*). The blank default, 1% of the tool diameter (0.04 mm on a 4 mm tool, 0.06 mm on 6 mm), is a common roughing rule: at 4×D stickout it keeps the bending stress near 13% of carbide's rupture strength, far from fatigue. It mostly holds back small tools on long stickouts. Type a value to replace it. |
 | Min / Max cutting speed | none | The cutting (surface) speed window at the tool's edge, in m/min. The max caps the rpm on large tools. |
 | Min chip thickness | **auto** | Average chip h<sub>m</sub> below which the edge rubs. Blank uses the material table below; the value in use is shown in grey. |
 | Max chip thickness | **auto** | Max chip thickness h<sub>ex</sub>. Blank uses the material table below × tool Ø; the value in use is shown in grey. |
@@ -219,7 +219,7 @@ The model is Sandvik Coromant's specific-cutting-force model, shared with [djr_c
 |---|---|
 | Checked in Fusion (Windows) | The toolbar button and the panel load (v0.3), and the v0.5 panel shows a tool's flute count from the tool library. Reading a real 3D Adaptive roughing operation, and Apply on it in v0.4.1: spindle speed, feed and stepover were written, read back and the toolpath regenerated. |
 | Parameter names | **Verified** against a dump of 28 real operations (Fusion 2706): adaptive, 2D adaptive, contour, pocket, face, bore, chamfer. See [docs/cam_params](docs/cam_params/README.md) for every name and unit the add-in uses. No slot operation has been dumped yet. |
-| Verified by tests | The model and optimizer against the Sandvik and HSM reference cuts and the helical-ramp helpers (30 Node tests: 18 for the model, 12 for the ramp). 75 Python tests, including payloads built from the real dump, against a fake Fusion API: reading operations (bores included), expanding setups, skipping unsupported operations, storing the material, limit profiles, and no crash with no document, no CAM data or nothing selected. For Apply, they also cover the write plan for each pass type, read-back checks, rollback when Fusion refuses a value or a parameter is locked, partial bulk applies, and Revert. The panel itself is driven by a fake Fusion bridge in headless Chrome (`tests/panel_apply_check.py`, 33 checks, run by hand): the confirm box, the payload sent to Fusion, the written report and Copy report, Revert, bulk, the flute warning, single-depth operations and bores (no pass picker, the angle written only with Use Ramp Angle on, a typed hole Ø). |
+| Verified by tests | The model and optimizer against the Sandvik and HSM reference cuts and the helical-ramp helpers (30 Node tests: 18 for the model, 12 for the ramp). 75 Python tests, including payloads built from the real dump, against a fake Fusion API: reading operations (bores included), expanding setups, skipping unsupported operations, storing the material, limit profiles, and no crash with no document, no CAM data or nothing selected. For Apply, they also cover the write plan for each pass type, read-back checks, rollback when Fusion refuses a value or a parameter is locked, partial bulk applies, and Revert. The panel itself is driven by a fake Fusion bridge in headless Chrome (`tests/panel_apply_check.py`, 35 checks, run by hand): the confirm box, the payload sent to Fusion, the written report and Copy report, Revert, bulk, the flute warning, single-depth operations and bores (no pass picker, the angle written only with Use Ramp Angle on, a typed hole Ø). |
 | Not run in Fusion yet | Bores (v0.9): reading one and Apply writing its rpm, feed and `plungeAngle`, checked only against the fake API. The parameter names match all 7 bores in the Fusion 2706 dump. Writing (as opposed to reading) the finish stock, ramp feed and ramp rpm; tool presets (the API calls are from Autodesk's reference: `Tool.presets.add`, `DocumentToolLibrary.update`, `Operation.toolPreset`, `ToolLibraries.updateToolLibrary`); Revert and its read-back; bulk Apply; the confirm box's options (Keep stock to leave, widening the ramp helix); the v0.5.1 panel background fix (#6). Every write is read back, and an operation that doesn't match is put back as it was. |
 
 **After a Fusion update, or for a strategy not dumped yet:** run the `djr_dump_cam_params` script from the release (Scripts tab → **+** → the unzipped folder → **Run**) and add its output to `docs/cam_params/`.

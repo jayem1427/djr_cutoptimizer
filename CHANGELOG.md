@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.9.1 — 2026-12-21
+
+**Max tool deflection defaults to 1% of the tool diameter (changes results).** Blank used to mean no deflection limit on roughing, so a small tool on a long stickout could be given a cut that bends it 0.2 mm or more. Blank now means 1% of Ø: 0.04 mm on a 4 mm tool, 0.06 mm on 6 mm, shown in grey in the field like the chip limits. It is a common roughing rule and keeps the bending stress near 13% of carbide's rupture strength at 4×D stickout, far from fatigue. It mostly holds back small tools: a 3 mm tool at 15 mm stickout is capped near 26 N, while a 3/8" tool isn't touched below about 1,000 N. Finish passes still use *Finish deflection* (0.01 mm) when that is tighter. Type a value to use your own; a saved limits profile with a value keeps it.
+
 ## v0.9.0 — 2026-12-20
 
 Bore operations. Bores were refused; now they are optimized and Apply writes them. Checked against the fake-Fusion tests and the panel in headless Chrome, not yet in Fusion.
