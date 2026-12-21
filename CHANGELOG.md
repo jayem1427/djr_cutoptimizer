@@ -10,6 +10,10 @@ Checked in headless Chrome only, not in Fusion.
 
 **Bore fixes (change results).** With *Use Ramp Angle* off the bore is modelled on Fusion's pitch instead of an assumed 2°. The roughing helix leaves the finishing pass's stepover on the wall. *Multiple Passes* is flagged. The angle is written only when *Use Ramp Angle* reads as on. When *Max acceleration* caps the feed round a small helix, the spindle slows to keep the chip instead of refusing the bore.
 
+**Bore: ramp feed and ramp spindle speed (changes results).** A bore's helix may run at Fusion's ramp feed, not the cutting feed. A bore whose ramp feed is still the tool's slow plunge feed then rubs however fast the cutting feed is set, and v0.9.0 neither saw that nor changed it. The current cut is now judged at whichever feed and speed give the thinner chip, the verdict says when the two differ, and Apply writes the optimized values to both.
+
+**Model in sync with the web calculator.** `web/optimizer.js` and cutcalculator's `optimizer.js` are the same 1.2.0 file again, and the sync test passes.
+
 **Measure the machine stiffness.** *Measure…* under *Machine stiffness* opens a push-test calculator: enter the sideways pull on a tool shank (kg) and how far an indicator moved (mm), and *Use* fills in the N/µm figure.
 
 ## v0.9.1 — 2026-12-21

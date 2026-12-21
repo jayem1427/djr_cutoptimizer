@@ -7,7 +7,7 @@ A Fusion add-in (Python) that opens the djr_cutcalculator page in a palette, fil
 | What | Where |
 |---|---|
 | This repo | `jayem1427/djr_cutoptimizer`, branch `main`. The repo root **is** the add-in folder. |
-| Model source | `jayem1427/cutcalculator` (`optimizer.js` and its Node tests). `web/optimizer.js` here started as a copy made by `tools/sync_web.py`. **It is now ahead of the cutcalculator copy**: `VERSION` 1.2.0 here (rough floors, runout, the pocket/contour rules) against 1.0.0 there. Port those changes to cutcalculator before running `tools/sync_web.py`, or the sync overwrites them. `web/panel.html` is owned here. |
+| Model source | `jayem1427/cutcalculator` (`optimizer.js` and its Node tests) and `web/optimizer.js` here are the same file, `VERSION` 1.2.0 on the calculator's `sync-optimizer-1.2.0` branch (its `main` is 1.1.0 until that branch is merged). Change the model in one repo, copy it to the other in the same sitting (`tools/sync_web.py` copies calculator -> add-in), and keep both test files in step. `web/panel.html` is owned here. |
 | Installed add-in | `%APPDATA%\Autodesk\Autodesk Fusion 360\API\AddIns\djr_cutoptimizer\` |
 | Limit profiles | `%APPDATA%\djr_cutoptimizer\limit_profiles.json` (Mac: `~/Library/Application Support/djr_cutoptimizer/`) |
 | Material per setup | setup attribute group `djr_cutcalc`, name `material` |
@@ -28,7 +28,7 @@ commands/optimizer/
   profiles.py        PURE: limit profiles JSON (atomic write)
 web/panel.html       the compact panel the palette opens (owned here). Holds the material table
                      (kc1, mc, chip limits), deflection, per-op-type defaults and the bulk view.
-web/optimizer.js     the model (shared with cutcalculator, currently ahead of it; see above)
+web/optimizer.js     the model (the same file as cutcalculator's; see above)
 web/ramp.js          PURE helical-ramp helpers (RampPlan), owned here
 docs/images/         README renderings of panel.html (headless Chrome, fake bridge, sample ops)
 scripts/djr_dump_cam_params/  Fusion script that dumps every op/tool parameter
@@ -62,11 +62,11 @@ tests/               test_addin.py (stdlib unittest with a fake adsk), web_optim
 ## Testing
 
 ```bash
-python -m pytest                        # or: python -m unittest discover -s tests -v (WebCopy::test_in_sync_with_calculator fails until optimizer.js is ported upstream)
+python -m pytest                        # or: python -m unittest discover -s tests -v (WebCopy::test_in_sync_with_calculator needs ../cutcalculator on its sync-optimizer-1.2.0 branch or later)
 node --test tests/web_optimizer.test.js tests/web_ramp.test.js
 python tests/panel_apply_check.py       # needs Playwright; drives the panel with a fake bridge
 python tools/build_release.py --check
-python tools/sync_web.py --check        # only with ../cutcalculator checked out; do NOT run the sync itself until 1.2.0 is upstream
+python tools/sync_web.py --check        # only with ../cutcalculator checked out
 ```
 
 None of this replaces a real Fusion run. Be explicit about what was verified in Fusion versus only in tests.
