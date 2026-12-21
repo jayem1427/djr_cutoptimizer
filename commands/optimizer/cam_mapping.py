@@ -328,9 +328,7 @@ def _bore_payload(op_name, strategy, label, card, tool, op, op_params, material,
     """A bore: rpm and feed, the hole diameter and the helix angle. No stepover or stepdown.
 
     The angle is writable only when Use Ramp Angle is read as on and the field isn't greyed out.
-    With it off, the pitch (mm per turn) is read instead and nothing about the helix is written.
-    helixSrc names the ramp feed and ramp spindle speed, written with the cutting ones so the
-    helix gets the optimized chip whichever pair Fusion runs it at."""
+    With it off, the pitch (mm per turn) is read instead and nothing about the helix is written."""
     src = {'n': found_name(op_params, OP_NAMES['n'], 'rpm'), 'vf': found_name(op_params, OP_NAMES['vf'], 'feed'),
            'ae': None, 'ap': None}
     hole = None
@@ -350,13 +348,7 @@ def _bore_payload(op_name, strategy, label, card, tool, op, op_params, material,
     stock = read_value(op_params, STOCK_NAMES['radial'], 'len') if stock_on else 0.0
     op['ae'], op['ap'] = tool['D'], None
     missing = [k for k in ('D', 'z') if tool.get(k) is None] + [k for k in ('n', 'vf') if op.get(k) is None]
-    helix_src = {}
-    for k, kind in (('vf', 'feed'), ('n', 'rpm')):
-        name = found_name(op_params, RAMP_NAMES[k], kind)
-        # One that simply follows the cutting parameter keeps its link.
-        if name and editable(op_params, name) and str(op_params[name][0]).strip() != src[k]:
-            helix_src[k] = name
-    writable = [src['n'], src['vf'], angle_src, helix_src.get('vf'), helix_src.get('n')]
+    writable = [src['n'], src['vf'], angle_src]
     linked = {n: str(op_params[n][0]).strip() for n in writable if n and is_linked(op_params[n][0])}
     out = {'ok': True, 'operation': op_name, 'strategy': strategy, 'strategyLabel': label, 'kind': 'bore',
            'toolNumber': card['number'], 'toolDesc': card['description'],
@@ -364,8 +356,6 @@ def _bore_payload(op_name, strategy, label, card, tool, op, op_params, material,
            'stock': {}, 'stockSrc': {}, 'stockOn': None, 'ramp': None, 'rampSrc': {}, 'rampDiaSrc': {},
            'linked': linked, 'singleDepth': False,
            'bore': {'hole': hole, 'angle': angle, 'angleSrc': angle_src, 'useAngle': use_angle,
-                    'helixSrc': helix_src, 'helixVf': read_value(op_params, RAMP_NAMES['vf'], 'feed'),
-                    'helixN': read_value(op_params, RAMP_NAMES['n'], 'rpm'),
                     'pitch': pitch if pitch and pitch > 0 else None,
                     'multiPass': _flag(op_params, BORE_NAMES['multiPass']) is True,
                     'finishing': finishing, 'finishStepover': read_value(op_params, BORE_NAMES['finishStepover'], 'len') if finishing else None,
@@ -481,7 +471,7 @@ def plan_writes(src: dict, item: dict, clearance: float, stock_src: Optional[dic
                              f'{_fmt(ae_max)} mm. Reselect it so the panel picks that up, or tick Keep stepover.')
         writes.append((src[k], f'{_fmt(v)} mm', 'len', round(v, 4)))
 
-    ramp_src = ramp_src or (bore or {}).get('helixSrc') or {}
+    ramp_src = ramp_src or {}
     for k, kind, unit in (('rampN', 'rpm', 'rpm'), ('rampVf', 'feed', 'mm/min')):
         if item.get(k) is None:
             continue

@@ -263,9 +263,7 @@ def bore_checks(pw):
     angle = it.get('boreAngle', 0)
     check('bore: the angle goes up to the Max ramp angle', 2 < angle <= 5 and f'2.0° → {angle:.1f}°' in v, (angle, v))
     check('bore: Apply writes rpm, feed and the angle, no geometry or pass change',
-          it['id'] == 'b#1' and it['pass'] == 'rough' and not any(k in it for k in ('ae', 'ap', 'rampAngle')), it)
-    check('bore: the ramp feed is judged as the current chip and written with the cutting feed',
-          it.get('rampVf') == it['vf'] and 'cutting 900 and ramp 250' in v and page.inner_text('#c_vf').strip() == '250', (it, page.inner_text('#c_vf')))
+          it['id'] == 'b#1' and it['pass'] == 'rough' and not any(k in it for k in ('ae', 'ap', 'rampVf', 'rampAngle')), it)
     pitch = math.pi * (12 - 0.3 - 6.35) * math.tan(math.radians(angle))   # the finishing pass's 0.15 stays on the wall
     check('bore: the stepdown cell is the helix pitch', abs(float(page.inner_text('#o_ap')) - pitch) < 0.002 * pitch + 1e-3,
           (page.inner_text('#o_ap'), pitch))

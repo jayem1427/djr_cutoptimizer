@@ -794,16 +794,13 @@ function boreQ(vf, angle, hole, D){
   return RampPlan.descent(vf, angle) * Math.PI / 4 * (hole * hole - core * core) / 1000;
 }
 function currentBore(p, L){
-  /* Fusion may run the helix at the cutting or the ramp feed and speed: judge the thinner chip. */
-  const bo = p.bore || {}, t = toolOf(p, L), gm = boreGeom(p);
-  const n = Math.max(p.op.n, bo.helixN > 0 ? bo.helixN : 0), vf = bo.helixVf > 0 ? Math.min(p.op.vf, bo.helixVf) : p.op.vf;
+  const t = toolOf(p, L), gm = boreGeom(p), n = p.op.n, vf = p.op.vf;
   const fz = RampPlan.rampFz(vf, n, t.z);
   if(!(gm.dia > 0.01) || !isFinite(fz)) return null;
   const pitch = RampPlan.pitch(gm.dia, gm.angle);
   const c = CutOpt.describe(CutOpt.normTool(t), n, t.D, Math.max(pitch, 0.01), fz, STEP);
   c.Q = boreQ(vf, gm.angle, gm.hole, t.D); c.descent = RampPlan.descent(vf, gm.angle); c.pitch = pitch;
   c.defl = deflection(c.peak, t.D, stickoutFor(p).so);
-  c.split = Math.abs(vf - p.op.vf) > 0.5 || Math.abs(n - p.op.n) > 0.5;
   return c;
 }
 function optimizeBore(p, L){
@@ -1147,7 +1144,6 @@ function renderOne(){
       rampL.push(`Chip load ${g(b.chip,3)} mm (min ${g(ob.chipMin,3)}).`);
       if(ob.slowed) rampL.push(tip(`Spindle slowed to ${f(b.n,0)} rpm by Max acceleration.`, `Max acceleration holds this small helix to ${f(b.vf,0)} mm/min; a faster spindle would thin the chip under the minimum.`));
       
-      if(cur && cur.split) act.push(tip(`Fusion has cutting ${f(p.op.vf,0)} and ramp ${f(p.bore.helixVf,0)} mm/min. Current shows the thinner chip; Apply sets both.`, "A bore's helix may run at either feed, so the current cut is judged at the one with the thinner chip. Apply sets both to the optimized feed and speed."));
       if(p.bore.multiPass) act.push(tip("<b>Multiple Passes is on:</b> the real cut is lighter than shown.", "Fusion cuts the bore in radial stepovers, not one full-width helix. These numbers are the first, full-width pass."));
       if(ob.runoutTight) act.push("Runout puts the thinnest tooth under the min chip.");
       if(cur && cur.fz < ob.chipMin * 0.995) act.push(tip(`Current chip load ${g(cur.fz,3)} mm, under the ${g(ob.chipMin,3)} mm minimum.`, WHY_THIN));
@@ -1279,7 +1275,7 @@ function pending(p, o){
   const r4 = v => Math.round(v * 1e4) / 1e4;
   if(it.ae !== undefined && !same(r4(it.ae), p.op.ae, 1e-3)) return true;
   if(it.ap !== undefined && !same(r4(it.ap), p.op.ap, 1e-3)) return true;
-  const rr = p.ramp || (p.bore ? { vf: p.bore.helixVf, n: p.bore.helixN } : {});
+  const rr = p.ramp || {};
   if(it.rampVf !== undefined && !same(Math.floor(it.rampVf), rr.vf, 0.5)) return true;
   if(it.rampN !== undefined && !same(Math.floor(it.rampN), rr.n, 0.5)) return true;
   if(it.rampAngle !== undefined && !same(Math.round(it.rampAngle * 1e3) / 1e3, rr.angle, 1e-3)) return true;
@@ -1303,9 +1299,6 @@ function applyItem(p, o){
   if(p.kind === "bore"){
     const ob = results[opKey(p)].opt.bore;
     if(ob && ob.angleChanged && ob.canAngle) it.boreAngle = b.angle;
-    const hs = p.bore.helixSrc || {};
-    if(hs.vf) it.rampVf = b.vf;
-    if(hs.n) it.rampN = b.n;
     return it;
   }
   if(ps === "rough"){
@@ -1329,7 +1322,7 @@ function confirmPlan(){
 }
 /* [what it is, Fusion parameter] for everything one item makes Python write. */
 function itemWrites(p, it){
-  const s = p.src || {}, r = (p.kind === "bore" ? p.bore.helixSrc : p.rampSrc) || {}, d = p.rampDiaSrc || {}, k = p.stockSrc || {}, out = [];
+  const s = p.src || {}, r = p.rampSrc || {}, d = p.rampDiaSrc || {}, k = p.stockSrc || {}, out = [];
   const add = (label, name) => { if(name) out.push([label, name]); };
   add("spindle speed", s.n); add("cutting feed", s.vf);
   if(it.ae !== undefined) add("stepover", s.ae);
