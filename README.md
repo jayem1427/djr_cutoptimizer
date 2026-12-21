@@ -99,7 +99,26 @@ Successes ("Applied to 3 ops", "Saved limits", "Material saved") appear in the f
 
 ## Limits
 
-The **Limits** section starts with **Profile** and **Material**, then the two limits you set most, then the **Keep** boxes. Everything else is under **More limits**, grouped as Machine, Cut, Ramp and Finish. Hover a row for the same explanation as below.
+The **Limits** section starts with **Machine**, **Profile** and **Material**, then the two limits you set most, then the **Keep** boxes. Everything else is under **More limits**, grouped as Machine, Cut, Ramp and Finish. Hover a row for the same explanation as below.
+
+### Machine presets
+
+**Machine** fills in typical limits for a class of machine. It sets only the fields in the table below (and ticks *Limit spindle power*); material, chip, ramp and finish limits stay as they are. Change any of them afterwards and the machine shows as "(modified)"; *Save as…* keeps the result as your own profile. The choice is saved with your limits.
+
+| Machine | Max rpm | Power kW | Torque N·m | Max feed mm/min | Accel mm/s² | Stiffness N/µm | Feed reached | Runout mm | Max force N | Force rise N/deg |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Light hobby mill (benchtop, ~0.8 kW, ER11) | 24,000 | 0.8 | 0.3 | 2,500 | 400 | 1.5 | 50% | 0.01 | 30 | 2 |
+| Light gantry router (belt or small rails, ~1 kW) | 24,000 | 1.0 | 0.3 | 5,000 | 800 | 0.7 | 60% | 0.01 | 25 | 1.5 |
+| Milo (Millennium Machines desktop mill, 1.5 kW) | 24,000 | 1.5 | 0.6 | 5,000 | 1,000 | 3 | 65% | 0.008 | 50 | 2.5 |
+| PrintNC (steel-tube gantry router, 2.2 kW ER20) | 24,000 | 2.2 | 0.88 | 8,000 | 1,500 | 4 | 70% | 0.008 | 60 | 3 |
+| Pro hobby mill (steel or epoxy-granite, rails, ER20) | 24,000 | 1.5 | 0.6 | 6,000 | 1,500 | 5 | 70% | 0.005 | 80 | 3 |
+| Light VMC (Tormach, Haas Mini Mill class, BT30) | 10,000 | 5.5 | 35 | 15,000 | 3,000 | 20 | 85% | 0.005 | 400 | 10 |
+| Large VMC (Haas VF-2, DMG class, BT40) | 10,000 | 22 | 120 | 25,000 | 5,000 | 50 | 90% | 0.003 | 1,500 | 25 |
+
+**These are starting points, not measurements.** Power, torque and feed follow typical specifications. Stiffness, max force and force rise are order-of-magnitude estimates, and builds of the same machine differ a lot. Replace them with your own figures:
+
+- **Runout:** put an indicator on a tool shank in the collet, turn the spindle by hand, and type the total movement under *Tool runout (TIR)*.
+- **Stiffness:** click **Measure…** under *Machine stiffness*. Put a tool shank in the collet and a dial indicator between the table and the shank, pull the shank sideways with a luggage scale, and enter the pull (kg) and the movement (mm). Stiffness = pull × 9.81 ÷ movement in µm, so 5 kg over 0.02 mm is 2.45 N/µm. Do X and Y and use the softer one. The figure includes the shank's own bend, so measure close to the collet. Machine flex adds to the tool's deflection in every deflection limit: at 3 N/µm a 30 N cut moves the machine 0.01 mm, the whole default finish budget.
 
 | Limit | Default | What it means |
 |---|---|---|
@@ -219,7 +238,7 @@ The model is Sandvik Coromant's specific-cutting-force model, shared with [djr_c
 |---|---|
 | Checked in Fusion (Windows) | The toolbar button and the panel load (v0.3), and the v0.5 panel shows a tool's flute count from the tool library. Reading a real 3D Adaptive roughing operation, and Apply on it in v0.4.1: spindle speed, feed and stepover were written, read back and the toolpath regenerated. |
 | Parameter names | **Verified** against a dump of 28 real operations (Fusion 2706): adaptive, 2D adaptive, contour, pocket, face, bore, chamfer. See [docs/cam_params](docs/cam_params/README.md) for every name and unit the add-in uses. No slot operation has been dumped yet. |
-| Verified by tests | The model and optimizer against the Sandvik and HSM reference cuts and the helical-ramp helpers (30 Node tests: 18 for the model, 12 for the ramp). 75 Python tests, including payloads built from the real dump, against a fake Fusion API: reading operations (bores included), expanding setups, skipping unsupported operations, storing the material, limit profiles, and no crash with no document, no CAM data or nothing selected. For Apply, they also cover the write plan for each pass type, read-back checks, rollback when Fusion refuses a value or a parameter is locked, partial bulk applies, and Revert. The panel itself is driven by a fake Fusion bridge in headless Chrome (`tests/panel_apply_check.py`, 35 checks, run by hand): the confirm box, the payload sent to Fusion, the written report and Copy report, Revert, bulk, the flute warning, single-depth operations and bores (no pass picker, the angle written only with Use Ramp Angle on, a typed hole Ø). |
+| Verified by tests | The model and optimizer against the Sandvik and HSM reference cuts and the helical-ramp helpers (30 Node tests: 18 for the model, 12 for the ramp). 75 Python tests, including payloads built from the real dump, against a fake Fusion API: reading operations (bores included), expanding setups, skipping unsupported operations, storing the material, limit profiles, and no crash with no document, no CAM data or nothing selected. For Apply, they also cover the write plan for each pass type, read-back checks, rollback when Fusion refuses a value or a parameter is locked, partial bulk applies, and Revert. The panel itself is driven by a fake Fusion bridge in headless Chrome (`tests/panel_apply_check.py`, 39 checks, run by hand): the confirm box, the payload sent to Fusion, the written report and Copy report, Revert, bulk, the flute warning, single-depth operations and bores (no pass picker, the angle written only with Use Ramp Angle on, a typed hole Ø). |
 | Not run in Fusion yet | Bores (v0.9): reading one and Apply writing its rpm, feed and `plungeAngle`, checked only against the fake API. The parameter names match all 7 bores in the Fusion 2706 dump. Writing (as opposed to reading) the finish stock, ramp feed and ramp rpm; tool presets (the API calls are from Autodesk's reference: `Tool.presets.add`, `DocumentToolLibrary.update`, `Operation.toolPreset`, `ToolLibraries.updateToolLibrary`); Revert and its read-back; bulk Apply; the confirm box's options (Keep stock to leave, widening the ramp helix); the v0.5.1 panel background fix (#6). Every write is read back, and an operation that doesn't match is put back as it was. |
 
 **After a Fusion update, or for a strategy not dumped yet:** run the `djr_dump_cam_params` script from the release (Scripts tab → **+** → the unzipped folder → **Run**) and add its output to `docs/cam_params/`.

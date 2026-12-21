@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.10.0 — unreleased (dev branch)
+
+Checked in headless Chrome only, not in Fusion.
+
+**Machine presets.** A **Machine** dropdown at the top of Limits fills in typical limits for a class of machine: Light hobby mill, Light gantry router, Milo, PrintNC, Pro hobby mill, Light VMC, Large VMC. It sets max spindle speed, spindle power and torque, max feed, max acceleration, machine stiffness, feed actually reached, tool runout, max force and force rise per degree, and ticks *Limit spindle power*. Material, chip, ramp and finish limits are left alone. Editing one of those fields shows the machine as "(modified)". The choice is saved with the working limits and with a saved profile. The figures are starting points, not measurements: stiffness, max force and force rise are estimates (README, *Machine presets*).
+
+**Measure the machine stiffness.** *Measure…* under *Machine stiffness* opens a push-test calculator: enter the sideways pull on a tool shank (kg) and how far an indicator moved (mm), and *Use* fills in the N/µm figure.
+
 ## v0.9.1 — 2026-12-21
 
 **Max tool deflection defaults to 1% of the tool diameter (changes results).** Blank used to mean no deflection limit on roughing, so a small tool on a long stickout could be given a cut that bends it 0.2 mm or more. Blank now means 1% of Ø: 0.04 mm on a 4 mm tool, 0.06 mm on 6 mm, shown in grey in the field like the chip limits. It is a common roughing rule and keeps the bending stress near 13% of carbide's rupture strength at 4×D stickout, far from fatigue. It mostly holds back small tools: a 3 mm tool at 15 mm stickout is capped near 26 N, while a 3/8" tool isn't touched below about 1,000 N. Finish passes still use *Finish deflection* (0.01 mm) when that is tighter. Type a value to use your own; a saved limits profile with a value keeps it.

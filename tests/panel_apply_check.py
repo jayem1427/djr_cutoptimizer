@@ -108,6 +108,28 @@ def main():
                            " return { F: o.Fmax, binds: !!o.deflBinds, d: deflection(o.Fmax, ops[0].tool.D, stickoutFor(ops[0]).so) }; })()")
         check('auto deflection turns into a force limit', lo['binds'] and abs(lo['d'] - 0.0635) < 1e-6, lo)
 
+        # --- machine presets: fill the machine fields only, are saved, and show when edited
+        page.evaluate("document.getElementById('more').open = true")
+        page.fill('#hexMax', '0.07')
+        page.press('#hexMax', 'Tab')
+        page.select_option('#msel', 'Milo')
+        page.wait_for_timeout(600)
+        got = {k: page.input_value('#' + k) for k in ('pmax', 'tmax', 'stiffness', 'tir', 'Fmax', 'hexMax')}
+        check('machine preset fills its fields and leaves the chip limit',
+              got == {'pmax': '1.5', 'tmax': '0.6', 'stiffness': '3', 'tir': '0.008', 'Fmax': '50', 'hexMax': '0.07'} and page.is_checked('#usePow'), got)
+        check('machine choice is saved with the working limits',
+              (page.evaluate('window.__limits') or {}).get('__working', {}).get('machine') == 'Milo')
+        page.click('#stiffOpen')
+        page.fill('#stiffKg', '5')
+        page.fill('#stiffMm', '0.02')
+        page.click('#stiffUse')
+        page.wait_for_timeout(600)
+        check('push test fills the stiffness (5 kg over 0.02 mm = 2.45 N/um)', page.input_value('#stiffness') == '2.45', page.input_value('#stiffness'))
+        check('an edited machine shows as modified', page.eval_on_selector('#msel', 'e => e.selectedOptions[0].textContent') == 'Milo (modified)')
+        page.select_option('#msel', '')
+        page.evaluate("writeLimits({}); document.getElementById('more').open = false; saveWorking(); invalidate()")
+        page.wait_for_timeout(1500)
+
         # --- card: flute mismatch chip (library 1, description says 3)
         check('card shows the flute mismatch chip', page.is_visible('#flchip'), page.inner_text('#opmeta'))
 

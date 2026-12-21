@@ -89,7 +89,7 @@ input:disabled, select:disabled{ opacity:.55; }
 .sub[open] > summary::before{ content:"▾"; }
 .sub .body{ padding:4px 0 6px; }
 .sec.lim .r{ grid-template-columns:172px minmax(0,1fr); }
-.sec.lim .r.top{ grid-template-columns:56px minmax(0,1fr); }
+.sec.lim .r.top{ grid-template-columns:62px minmax(0,1fr); }
 .grp{ margin-top:8px; padding-bottom:2px; font-size:10px; font-weight:600; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); border-bottom:1px solid var(--row-line); }
 .sub .body > .grp:first-child{ margin-top:0; }
 .chk{ display:flex; gap:6px; align-items:center; cursor:pointer; white-space:nowrap; }
@@ -137,6 +137,8 @@ table{ width:100%; border-collapse:collapse; }
 .verdict .vh .g.down, .verdict .vh.bad{ color:var(--warn); }
 .verdict .vn{ margin-top:3px; }
 .verdict .vn.dim{ margin-top:8px; color:var(--muted); }
+#stiffCalc{ border-left:2px solid var(--row-line); padding-left:8px; margin:2px 0 6px; }
+#stiffCalc .dim, #stiffOut{ color:var(--muted); font-size:11px; }
 .verdict .vg{ margin-top:8px; padding-left:8px; border-left:2px solid var(--field-line); }
 .verdict .vg.act{ border-left-color:var(--warn); }
 .verdict .vl{ font-size:10px; font-weight:600; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); }
@@ -229,6 +231,7 @@ canvas{ display:block; width:100%; height:128px; }
   <details class="sec lim" open>
     <summary>Limits</summary>
     <div class="body">
+      <div class="r top" title="A starting point for the machine's limits: spindle, feed, acceleration, stiffness, runout, and the force and chatter caps. Typical figures for that class of machine, not measured ones: check them against yours. Material, chip and finish limits are left alone."><label for="msel">Machine</label><span class="matrow"><select id="msel"></select></span></div>
       <div class="r top" title="A named set of limits, per machine, material or tool. Your working limits are saved automatically; Save as keeps a copy under a name."><label for="lsel">Profile</label><span class="matrow"><select id="lsel"></select><button type="button" class="btn" id="lsave">Save as…</button><button type="button" class="btn" id="ldel">Delete</button></span></div>
       <div class="r top" title="The stock material. It sets the cutting force for a given chip and the typical chip limits. Saved on the setup.">
         <label for="mat">Material</label>
@@ -250,6 +253,13 @@ canvas{ display:block; width:100%; height:128px; }
           <div class="r" title="Set this to what your machine can really do. With thin stepovers the model allows very high feeds. Blank = no cap."><label for="vfmax">Max feed</label><div class="box"><input id="vfmax" class="num" inputmode="decimal"><span>mm/min</span></div></div>
           <div class="r" title="Your machine's X/Y acceleration limit. Going round a helical ramp needs feed squared / helix radius of acceleration, so the ramp feed is capped at what the axes can hold; a helix too tight to keep the min ramp chip at that feed is skipped. Blank = no cap."><label for="accelMax">Max acceleration</label><div class="box"><input id="accelMax" class="num" inputmode="decimal"><span>mm/s²</span></div></div>
           <div class="r" title="How stiff the machine is at the tool: push the spindle nose sideways with a known force and read the movement on an indicator. Deflection becomes tool deflection + force / stiffness. Blank = the tool only."><label for="stiffness">Machine stiffness</label><div class="box"><input id="stiffness" class="num" inputmode="decimal"><span>N/µm</span></div></div>
+          <div class="r"><span></span><span><button type="button" class="btn" id="stiffOpen" title="Work out the stiffness from a push test">Measure…</button></span></div>
+          <div id="stiffCalc" class="hidden">
+            <div class="vn dim" style="margin:2px 0 4px">Put a tool shank in the collet and a dial indicator between the table and the shank, near the tip. Pull the shank sideways with a luggage scale (or hang a known weight over a pulley) and read how far it moves. Do X and Y; use the softer one.</div>
+            <div class="r" title="The sideways pull on the tool shank. 1 kg on a luggage scale is 9.81 N."><label for="stiffKg">Pull</label><div class="box"><input id="stiffKg" class="num" inputmode="decimal"><span>kg</span></div></div>
+            <div class="r" title="How far the indicator moved under that pull."><label for="stiffMm">Indicator moved</label><div class="box"><input id="stiffMm" class="num" inputmode="decimal"><span>mm</span></div></div>
+            <div class="r"><span id="stiffOut" class="dim">Enter both</span><span class="matrow"><button type="button" class="btn" id="stiffUse" disabled>Use</button><button type="button" class="btn" id="stiffClose">Close</button></span></div>
+          </div>
           <div class="r" title="Runout of the tool in the collet (total indicator reading). One tooth cuts that much more per tooth and one that much less, so the max chip must hold at feed per tooth + runout and the min chip at feed per tooth - runout. Blank = ignored."><label for="tir">Tool runout (TIR)</label><div class="box"><input id="tir" class="num" inputmode="decimal"><span>mm</span></div></div>
           <div class="r" title="Share of the programmed feed your machine really reaches on adaptive paths. Acceleration and jerk limits slow every arc and direction change, and the chip gets thinner there. The min chip must still hold at this feed. Blank = the full feed is reached."><label for="feedReach">Feed actually reached</label><div class="box"><input id="feedReach" class="num" inputmode="decimal"><span>%</span></div></div>
           <div class="grp">Cut</div>
@@ -377,7 +387,7 @@ const MATERIALS = {
 };
 const E_CARBIDE = 600000;   // N/mm², solid carbide (same as the calculator)
 const DEFAULT_MAT = "Aluminium (wrought)";
-const VERSION = "0.9.1";
+const VERSION = "0.10.0";
 const LIMIT_FIELDS = ["Fmax","slopeMax","hexMax","hmMin","nmax","aePct","vfmax","deflMax","vcMin","vcMax","helixDefault","pmax","tmax","eta","deflFinish","clearance","feedReach","rampMax","rampChipMin","tir","stiffness","accelMax","roughAeMin","roughChipMin"];
 const DEFAULT_LIMITS = { Fmax:30, slopeMax:2.5, hexMax:"", hmMin:"", nmax:24000, aePct:40, vfmax:"", deflMax:"", vcMin:"", vcMax:"", helixDefault:45, pmax:1.5, tmax:0.6, eta:0.8,
   deflFinish:0.01, clearance:0.05, feedReach:"", rampMax:"", rampChipMin:"", tir:"", stiffness:"", accelMax:"", roughAeMin:"", roughChipMin:"" };
@@ -425,6 +435,50 @@ window.fusionJavaScriptHandler = {
 };
 
 /* ---------- limits ---------- */
+/* ---------- machine presets ----------
+   Typical limits for a class of machine: a starting point, not measurements. Picking one fills
+   only these fields; material, chip, ramp and finish limits stay as they are. Editing one of
+   the fields afterwards shows the machine as "(modified)". The choice is saved with the limits. */
+const MACHINES = {
+  "Light hobby mill":    { note:"Benchtop mill, about 0.8 kW, ER11",
+    nmax:24000, pmax:0.8, tmax:0.3,  vfmax:2500,  accelMax:400,  stiffness:1.5, feedReach:50, tir:0.01,  Fmax:30,   slopeMax:2 },
+  "Light gantry router": { note:"Belt or small-rail router with a trim router or 1 kW spindle",
+    nmax:24000, pmax:1.0, tmax:0.3,  vfmax:5000,  accelMax:800,  stiffness:0.7, feedReach:60, tir:0.01,  Fmax:25,   slopeMax:1.5 },
+  "Milo":                { note:"Millennium Machines Milo: desktop mill on linear rails, 1.5 kW spindle",
+    nmax:24000, pmax:1.5, tmax:0.6,  vfmax:5000,  accelMax:1000, stiffness:3,   feedReach:65, tir:0.008, Fmax:50,   slopeMax:2.5 },
+  "PrintNC":             { note:"Steel-tube gantry router, 2.2 kW ER20 spindle",
+    nmax:24000, pmax:2.2, tmax:0.88, vfmax:8000,  accelMax:1500, stiffness:4,   feedReach:70, tir:0.008, Fmax:60,   slopeMax:3 },
+  "Pro hobby mill":      { note:"Steel or epoxy-granite frame on linear rails, 1.5 to 2.2 kW ER20 spindle",
+    nmax:24000, pmax:1.5, tmax:0.6,  vfmax:6000,  accelMax:1500, stiffness:5,   feedReach:70, tir:0.005, Fmax:80,   slopeMax:3 },
+  "Light VMC":           { note:"Tormach or Haas Mini Mill class, BT30",
+    nmax:10000, pmax:5.5, tmax:35,   vfmax:15000, accelMax:3000, stiffness:20,  feedReach:85, tir:0.005, Fmax:400,  slopeMax:10 },
+  "Large VMC":           { note:"Haas VF-2 or DMG class, BT40",
+    nmax:10000, pmax:22,  tmax:120,  vfmax:25000, accelMax:5000, stiffness:50,  feedReach:90, tir:0.003, Fmax:1500, slopeMax:25 },
+};
+const MACHINE_FIELDS = ["nmax","pmax","tmax","vfmax","accelMax","stiffness","feedReach","tir","Fmax","slopeMax"];
+let machineChoice = "";
+function machineModified(){
+  const M = MACHINES[machineChoice]; if(!M) return false;
+  const L = readLimits();
+  return !L.usePow || MACHINE_FIELDS.some(k => !(Math.abs(L[k] - M[k]) <= 1e-9 * Math.max(1, Math.abs(M[k]))));
+}
+function renderMachine(){
+  const sel = $("msel"), mod = machineModified();
+  if(!sel.options.length){
+    [["", "Custom"]].concat(Object.keys(MACHINES).map(n => [n, n])).forEach(([v, t]) => { const o = document.createElement("option"); o.value = v; o.textContent = t; sel.appendChild(o); });
+  }
+  [...sel.options].forEach(o => { if(o.value) o.textContent = o.value + (o.value === machineChoice && mod ? " (modified)" : ""); });
+  sel.value = MACHINES[machineChoice] ? machineChoice : "";
+  sel.title = MACHINES[machineChoice] ? MACHINES[machineChoice].note + (mod ? ". You changed some of its limits." : ". Typical figures: check them against your machine.") : "Pick a class of machine to fill in its limits";
+}
+function setMachine(name){
+  machineChoice = MACHINES[name] ? name : "";
+  const M = MACHINES[machineChoice];
+  if(M){ MACHINE_FIELDS.forEach(k => $(k).value = M[k]); $("usePow").checked = true; }
+  $("lsel").value = ""; $("ldel").disabled = true;
+  saveWorking(); renderCard(); invalidate();
+}
+
 function readLimits(){
   const L = {}; LIMIT_FIELDS.forEach(k => L[k] = num(k));
   L.usePow = $("usePow").checked;
@@ -519,7 +573,7 @@ function renderProfiles(selected){
   $("ldel").disabled = !sel.value;
 }
 function saveWorking(){
-  profilesStore[WORKING] = { limits: readLimits(), usePow: $("usePow").checked, helix: overrides };
+  profilesStore[WORKING] = { limits: readLimits(), usePow: $("usePow").checked, helix: overrides, machine: machineChoice };
   persistProfiles();
 }
 
@@ -1124,7 +1178,7 @@ function renderAll(){
     `<span><b>${n}</b> of ${ops.length} optimized · removal rate in cm³/min</span><span>${gainN ? `average <b class="gain${gainSum/gainN < 0.995 ? " down" : ""}">×${f(gainSum/gainN,2)}</b>` : ""}</span>`;
 }
 
-function render(){ moreSummary(); renderChipAuto(); if(mode === "one") renderOne(); else renderAll(); renderApply(); renderPreset(); }
+function render(){ moreSummary(); renderMachine(); renderChipAuto(); if(mode === "one") renderOne(); else renderAll(); renderApply(); renderPreset(); }
 
 /* ---------- apply ----------
    Writes rpm and feed (and, for rough passes, a stepover/stepdown that was optimized or typed
@@ -1582,12 +1636,25 @@ function init(){
   $("next").addEventListener("click", () => { idx = (idx + 1) % ops.length; applyKeepDefaults(); invalidate(); renderCard(); });
   $("lsel").addEventListener("change", () => {
     const pr = profilesStore[$("lsel").value]; $("ldel").disabled = !$("lsel").value;
-    if(pr){ writeLimits(Object.assign({}, pr.limits, { usePow: pr.usePow })); saveWorking(); invalidate(); }
+    if(pr){ writeLimits(Object.assign({}, pr.limits, { usePow: pr.usePow })); machineChoice = MACHINES[pr.machine] ? pr.machine : ""; saveWorking(); invalidate(); }
+  });
+  $("msel").addEventListener("change", () => setMachine($("msel").value));
+  /* Push test: stiffness (N/µm) = pull (kg) × 9.81 ÷ movement (µm). It includes the tool shank's own bend,
+     so it reads a little soft; measure close to the collet to keep that small. */
+  const stiffFrom = () => { const kg = num("stiffKg"), mm = num("stiffMm"); return kg > 0 && mm > 0 ? kg * 9.81 / (mm * 1000) : NaN; };
+  const stiffShow = () => { const k = stiffFrom(); $("stiffOut").textContent = isFinite(k) ? `= ${g(k, 3)} N/µm` : "Enter both"; $("stiffUse").disabled = !isFinite(k); };
+  $("stiffOpen").addEventListener("click", () => { $("stiffCalc").classList.toggle("hidden"); });
+  $("stiffClose").addEventListener("click", () => $("stiffCalc").classList.add("hidden"));
+  ["stiffKg","stiffMm"].forEach(k => $(k).addEventListener("input", stiffShow));
+  $("stiffUse").addEventListener("click", () => {
+    const k = stiffFrom(); if(!isFinite(k)) return;
+    $("stiffness").value = +k.toPrecision(3); $("stiffness").dispatchEvent(new Event("change"));
+    $("stiffCalc").classList.add("hidden");
   });
   $("lsave").addEventListener("click", () => {
     const name = (prompt("Name these limits (e.g. LemonTart · 6061 · 6 mm):", $("lsel").value || "") || "").trim();
     if(!name || name.startsWith("__")) return;
-    profilesStore[name] = { limits: readLimits(), usePow: $("usePow").checked };
+    profilesStore[name] = { limits: readLimits(), usePow: $("usePow").checked, machine: machineChoice };
     renderProfiles(name); persistProfiles(); setMsg(""); setStatus(`✓ Saved limits “${name}”`);
   });
   $("ldel").addEventListener("click", () => {
@@ -1613,7 +1680,7 @@ function start(){
   loadProfiles().then(items => {
     profilesStore = items || {};
     const w = profilesStore[WORKING];
-    if(w){ writeLimits(Object.assign({}, w.limits, { usePow: w.usePow })); overrides = Object.assign({}, w.helix || {}); }
+    if(w){ writeLimits(Object.assign({}, w.limits, { usePow: w.usePow })); overrides = Object.assign({}, w.helix || {}); machineChoice = MACHINES[w.machine] ? w.machine : ""; }
     renderProfiles();
     moreSummary();
     if(FUSION) send("readOps", {}).then(loadOps, () => setMsg("Couldn’t reach Fusion."));
