@@ -298,7 +298,8 @@ canvas{ display:block; width:100%; height:128px; }
             <tr><td>Cutting feed</td><td class="v num" id="c_vf">–</td><td class="v num best" id="o_vf">–</td><td class="u">mm/min</td></tr>
             <tr><td>Stepover (a<sub>e</sub>)</td><td class="v num"><input id="c_ae" inputmode="decimal" aria-label="Current stepover"></td><td class="v num best" id="o_ae">–</td><td class="u">mm</td></tr>
             <tr><td>Stepdown (a<sub>p</sub>)</td><td class="v num"><input id="c_ap" inputmode="decimal" aria-label="Current stepdown"></td><td class="v num best" id="o_ap">–</td><td class="u">mm</td></tr>
-            <tr><td>Feed per tooth</td><td class="v num" id="c_fz">–</td><td class="v num best" id="o_fz">–</td><td class="u">mm</td></tr>
+            <tr><td title="Feed per tooth: how far the tool advances for each flute">Chip load</td><td class="v num" id="c_fz">–</td><td class="v num best" id="o_fz">–</td><td class="u">mm/tooth</td></tr>
+            <tr><td title="The thickest the chip really gets. Under the chip load when the stepover is less than half the tool, because the chip thins.">Chip thickness</td><td class="v num" id="c_hex">–</td><td class="v num best" id="o_hex">–</td><td class="u">mm</td></tr>
             <tr class="hero"><td>Removal rate</td><td class="v num" id="c_q">–</td><td class="v num best" id="o_q">–</td><td class="u">cm³/min</td></tr>
             <tr><td title="At the motor: net cutting power ÷ efficiency">Spindle power</td><td class="v num" id="c_p">–</td><td class="v num best" id="o_p">–</td><td class="u">kW</td></tr>
             <tr><td title="At the motor: cutting torque ÷ efficiency">Spindle torque</td><td class="v num" id="c_t">–</td><td class="v num best" id="o_t">–</td><td class="u">N·m</td></tr>
@@ -440,20 +441,22 @@ window.fusionJavaScriptHandler = {
    only these fields; material, chip, ramp and finish limits stay as they are. Editing one of
    the fields afterwards shows the machine as "(modified)". The choice is saved with the limits. */
 const MACHINES = {
-  "Light hobby mill":    { note:"Benchtop mill, about 0.8 kW, ER11",
+  "Light hobby mill":  { note:"Benchtop mill, about 0.8 kW, ER11",
     nmax:24000, pmax:0.8, tmax:0.3,  vfmax:2500,  accelMax:400,  stiffness:1.5, feedReach:50, tir:0.01,  Fmax:30,   slopeMax:2 },
-  "Light gantry router": { note:"Belt or small-rail router with a trim router or 1 kW spindle",
-    nmax:24000, pmax:1.0, tmax:0.3,  vfmax:5000,  accelMax:800,  stiffness:0.7, feedReach:60, tir:0.01,  Fmax:25,   slopeMax:1.5 },
-  "Milo":                { note:"Millennium Machines Milo: desktop mill on linear rails, 1.5 kW spindle",
-    nmax:24000, pmax:1.5, tmax:0.6,  vfmax:5000,  accelMax:1000, stiffness:3,   feedReach:65, tir:0.008, Fmax:50,   slopeMax:2.5 },
-  "PrintNC":             { note:"Steel-tube gantry router, 2.2 kW ER20 spindle",
-    nmax:24000, pmax:2.2, tmax:0.88, vfmax:8000,  accelMax:1500, stiffness:4,   feedReach:70, tir:0.008, Fmax:60,   slopeMax:3 },
-  "Pro hobby mill":      { note:"Steel or epoxy-granite frame on linear rails, 1.5 to 2.2 kW ER20 spindle",
+  "Belt-drive router": { note:"Belt and V-wheel gantry router with a trim router: soft, and trim-router collets run out a lot",
+    nmax:24000, pmax:0.7, tmax:0.25, vfmax:5000,  accelMax:800,  stiffness:0.2, feedReach:60, tir:0.02,  Fmax:15,   slopeMax:1 },
+  "Milo":              { note:"Millennium Machines Milo v1.5: leadscrew desktop mill, 1.5 kW spindle; feed and acceleration from its default firmware config",
+    nmax:24000, pmax:1.5, tmax:0.6,  vfmax:2000,  accelMax:200,  stiffness:2,   feedReach:65, tir:0.01,  Fmax:40,   slopeMax:2.5 },
+  "PrintNC":           { note:"Steel-tube ballscrew gantry router, 2.2 kW ER20 spindle",
+    nmax:24000, pmax:2.2, tmax:0.88, vfmax:8000,  accelMax:1500, stiffness:3,   feedReach:70, tir:0.01,  Fmax:50,   slopeMax:3 },
+  "Pro hobby mill":    { note:"Steel or epoxy-granite frame on linear rails, 1.5 to 2.2 kW ER20 spindle",
     nmax:24000, pmax:1.5, tmax:0.6,  vfmax:6000,  accelMax:1500, stiffness:5,   feedReach:70, tir:0.005, Fmax:80,   slopeMax:3 },
-  "Light VMC":           { note:"Tormach or Haas Mini Mill class, BT30",
-    nmax:10000, pmax:5.5, tmax:35,   vfmax:15000, accelMax:3000, stiffness:20,  feedReach:85, tir:0.005, Fmax:400,  slopeMax:10 },
-  "Large VMC":           { note:"Haas VF-2 or DMG class, BT40",
-    nmax:10000, pmax:22,  tmax:120,  vfmax:25000, accelMax:5000, stiffness:50,  feedReach:90, tir:0.003, Fmax:1500, slopeMax:25 },
+  "Benchtop VMC":      { note:"Tormach 770MX / 1100MX class, BT30, about 1.5 kW",
+    nmax:10000, pmax:1.5, tmax:6,    vfmax:7600,  accelMax:750,  stiffness:10,  feedReach:80, tir:0.005, Fmax:200,  slopeMax:6 },
+  "Light VMC":         { note:"Haas Mini Mill class, 7.5 kW",
+    nmax:8000,  pmax:7.5, tmax:61,   vfmax:16500, accelMax:3000, stiffness:20,  feedReach:85, tir:0.005, Fmax:400,  slopeMax:10 },
+  "Large VMC":         { note:"Haas VF-2, DMG Mori CMX class, 40 taper, 22 kW",
+    nmax:8100,  pmax:22,  tmax:120,  vfmax:25000, accelMax:5000, stiffness:50,  feedReach:90, tir:0.005, Fmax:1500, slopeMax:25 },
 };
 const MACHINE_FIELDS = ["nmax","pmax","tmax","vfmax","accelMax","stiffness","feedReach","tir","Fmax","slopeMax"];
 let machineChoice = "";
@@ -471,10 +474,15 @@ function renderMachine(){
   sel.value = MACHINES[machineChoice] ? machineChoice : "";
   sel.title = MACHINES[machineChoice] ? MACHINES[machineChoice].note + (mod ? ". You changed some of its limits." : ". Typical figures: check them against your machine.") : "Pick a class of machine to fill in its limits";
 }
+/* Custom puts back the limits that were there before the first machine was picked. */
+let machinePrev = null;
 function setMachine(name){
+  const was = machineChoice;
   machineChoice = MACHINES[name] ? name : "";
   const M = MACHINES[machineChoice];
+  if(M && !MACHINES[was]){ const L = readLimits(); machinePrev = { usePow: L.usePow }; MACHINE_FIELDS.forEach(k => machinePrev[k] = isFinite(L[k]) ? L[k] : ""); }
   if(M){ MACHINE_FIELDS.forEach(k => $(k).value = M[k]); $("usePow").checked = true; }
+  else if(machinePrev){ MACHINE_FIELDS.forEach(k => $(k).value = machinePrev[k] ?? ""); $("usePow").checked = !!machinePrev.usePow; machinePrev = null; }
   $("lsel").value = ""; $("ldel").disabled = true;
   saveWorking(); renderCard(); invalidate();
 }
@@ -573,7 +581,7 @@ function renderProfiles(selected){
   $("ldel").disabled = !sel.value;
 }
 function saveWorking(){
-  profilesStore[WORKING] = { limits: readLimits(), usePow: $("usePow").checked, helix: overrides, machine: machineChoice };
+  profilesStore[WORKING] = { limits: readLimits(), usePow: $("usePow").checked, helix: overrides, machine: machineChoice, machinePrev };
   persistProfiles();
 }
 
@@ -683,14 +691,21 @@ function rampGeom(p){
   const minDia = r.minDia > 0 && r.minDia < (dia || D) ? r.minDia : null;
   return { angle: angle || RAMP_ANGLE_DEFAULT, dia: dia || D, minDia, assumedAngle: !angle, assumedDia: !dia };
 }
-function rampAt(t, Lo, dias, angle){
+/* slowOk (bores): when the acceleration cap would thin the chip under the floor at full rpm, the
+   spindle slows to the speed that keeps the chip there. An entry ramp runs at the cutting rpm. */
+function rampAt(t, Lo, dias, angle, slowOk){
   let out = null;
   for(const dia of dias){
     const pitch = RampPlan.pitch(dia, angle);
     if(pitch > RampPlan.maxPitch(t.D) + 1e-9) return { skip: `one lap of the helix would cut ${g(pitch,2)} mm deep, over half the tool diameter` };
     let r;
     const cap = RampPlan.accelFeedCap(Lo.accelMax, dia), accel = cap < (Lo.vfmax > 0 ? Lo.vfmax : Infinity);
-    try{ r = CutOpt.optimize(t, accel ? Object.assign({}, Lo, { vfmax: cap }) : Lo, { aeLock: t.D, apLock: Math.max(pitch, 0.01) }); }
+    const La = accel ? Object.assign({}, Lo, { vfmax: cap }) : Lo;
+    if(accel && slowOk && Lo.rampChipFloor > 0){
+      const nKeep = Math.floor(cap / (t.z * Lo.rampChipFloor * 1.001));
+      if(nKeep > 0 && nKeep < (Lo.nmax > 0 ? Lo.nmax : Infinity)) La.nmax = nKeep;
+    }
+    try{ r = CutOpt.optimize(t, La, { aeLock: t.D, apLock: Math.max(pitch, 0.01) }); }
     catch(e){ return { skip: "the ramp couldn’t be optimized" }; }
     if(!r.ok) return { skip: accel && r.n > 0 && RampPlan.rampFz(cap, r.n, t.z) < Lo.rampChipFloor
       ? `the max acceleration limit (${g(Lo.accelMax,3)} mm/s²) holds a Ø ${g(dia,3)} mm helix to ${f(cap,0)} mm/min, a ${g(RampPlan.rampFz(cap, r.n, t.z),2)} mm chip, under the min ramp chip` : r.reason };
@@ -760,14 +775,19 @@ function currentRamp(p, L){
    cutting full width, so it is the helical ramp's slot model: the same limits, min ramp chip, max
    ramp angle and half-D lap cap. Always a roughing pass; a finishing pass ticked in Fusion runs at
    the same feed. Removal rate = descent × the hole's area (an annulus once the hole is over 2 D).
-   Fusion's 2° is assumed, and not written, when Use Ramp Angle is off. */
+   With Use Ramp Angle off the helix runs on Fusion's pitch, read as the angle it makes on this
+   helix and never written; 2° is assumed only when neither can be read. */
 const BORE_ANGLE_DEFAULT = 2;
 function boreGeom(p){
   const b = p.bore || {}, D = p.tool.D, o = geomOverride(p);
   const typed = isFinite(o.hole) && o.hole > 0, holeIn = typed ? o.hole : b.hole;
-  const angle = b.angle > 0 && b.angle < 45 ? b.angle : null, stock = b.stock > 0 ? b.stock : 0;
-  const hole = holeIn > 0 ? holeIn - 2 * stock : NaN;
-  return { hole, holeIn, typed, dia: hole - D, angle: angle || BORE_ANGLE_DEFAULT, assumedAngle: !angle, stock };
+  const stock = b.stock > 0 ? b.stock : 0, fin = b.finishing && b.finishStepover > 0 ? b.finishStepover : 0;
+  /* The roughing helix leaves the stock to leave, and the finishing pass's stepover, on the wall. */
+  const hole = holeIn > 0 ? holeIn - 2 * stock - 2 * fin : NaN, dia = hole - D;
+  let angle = b.angle > 0 && b.angle < 45 ? b.angle : null, fromPitch = false;
+  /* Use Ramp Angle off: the helix drops the pitch each turn, which is this angle on this helix. */
+  if(!angle && b.pitch > 0 && dia > 0.01){ angle = Math.atan(b.pitch / (Math.PI * dia)) * 180 / Math.PI; fromPitch = true; }
+  return { hole, holeIn, typed, dia, angle: angle || BORE_ANGLE_DEFAULT, assumedAngle: !angle, fromPitch, stock, fin };
 }
 function boreQ(vf, angle, hole, D){
   const core = Math.max(0, hole - 2 * D);
@@ -792,7 +812,7 @@ function optimizeBore(p, L){
   const { t, Lo } = rl, canAngle = !!(p.bore.angleSrc && !gm.assumedAngle);
   let skip = null;
   const pick = RampPlan.chooseAngle(gm.angle, canAngle ? (L.rampMax > 0 ? L.rampMax : "") : null, a => {
-    const r = rampAt(t, Lo, [gm.dia], a);
+    const r = rampAt(t, Lo, [gm.dia], a, true);
     if(!r || r.skip){ skip = skip || (r && r.skip); return null; }
     return { vf: r.vf, raw: r };
   });
@@ -806,7 +826,7 @@ function optimizeBore(p, L){
   b.Q = boreQ(b.vf, pick.angle, gm.hole, D); b.chip = RampPlan.rampFz(b.vf, b.n, t.z);
   b.bindLabel = r.accel ? "max acceleration round the helix" : limitName(r.edge.bind, Lo);
   b.defl = deflection(b.peak, D, stickoutFor(p).so);
-  return { ok:true, best:b, bore:{ gm, canAngle, chipMin: rl.chipMin, runoutTight: rl.runoutTight,
+  return { ok:true, best:b, bore:{ gm, canAngle, slowed: r.accel && b.n < (Lo.nmax > 0 ? Lo.nmax : Infinity) * 0.999, chipMin: rl.chipMin, runoutTight: rl.runoutTight,
     angleChanged: Math.abs(pick.angle - gm.angle) > 1e-6 } };
 }
 
@@ -867,6 +887,17 @@ function worksDepth(r){ return (String(r || "").match(/A stepdown of ([\d.]+) mm
 const LIMIT_FIELD = { "cutting force":"Max force", "cutting force at full width":"Max force", "force slope":"Force rise per degree",
   "feed rate":"Max feed", "spindle power":"Spindle power", "spindle torque":"Max spindle torque", "max chip thickness":"Max chip thickness",
   "min chip thickness":"Min chip thickness", "cutting speed":"Min cutting speed", "spindle speed":"Max spindle speed" };
+/* Runout that takes a large share of a small tool's chip window: usually the reason nothing fits. */
+function runoutHint(p, L){
+  const hex = effLimits(p, L).hexMax;
+  if(!(L.tir > 0 && hex > 0 && 2 * L.tir > 0.5 * hex)) return "";
+  const M = MACHINES[machineChoice], preset = M && Math.abs(L.tir - M.tir) < 1e-9;
+  return `<b>Tool runout</b> ${g(L.tir,2)} mm is a lot for this tool’s ${g(hex,2)} mm max chip${preset ? ` (the ${esc(machineChoice)} preset’s estimate)` : ""}. Measure it, or clear the field.`;
+}
+/* A short verdict line whose reason shows on hover. */
+function tip(short, why){ return `<span title="${esc(why)}">${short}</span>`; }
+const WHY_THIN = "Thin chips rub instead of cutting: they heat aluminium and weld it to the flutes.";
+const WHY_CENTRE = "The tool's centre cuts at almost no surface speed, where aluminium welds first.";
 /* A refusal as a headline, what to change, and the model's own sentence as the detail. */
 function failHtml(p, opt, L){
   const r = opt.reason || "";
@@ -875,15 +906,15 @@ function failHtml(p, opt, L){
   const defl = /deflection/.test(lim) || effLimits(p, L).deflBinds;
   const field = defl ? (fin ? "Finish deflection" : "Max tool deflection") : (LIMIT_FIELD[lim] || "");
   const floor = opt.floor === "roughChip" || /rough chip/.test(r), fix = [];
-  if(z) fix.push(p.singleDepth ? `<b>A depth of ${esc(z)} mm or less works.</b> This operation cuts one depth: give it multiple depths in Fusion, or relax a limit.`
-    : `<b>A stepdown of ${esc(z)} mm or less works.</b> Type it under Current, or untick <b>Keep stepdown</b> and the optimizer picks the depth.`);
-  else if(floor) fix.push(`Reduce the stepdown${kp.ap && !fin && !p.singleDepth ? ", or untick <b>Keep stepdown</b> and the optimizer picks the depth" : ""}.`);
-  else if(fin) fix.push("A finish pass keeps its stepover and stepdown. Type a lighter engagement under Current.");
+  if(z) fix.push(p.singleDepth ? `<b>A depth of ${esc(z)} mm or less works.</b> Give the operation multiple depths, or relax a limit.`
+    : `<b>A stepdown of ${esc(z)} mm or less works.</b> Type it under Current, or untick <b>Keep stepdown</b>.`);
+  else if(floor) fix.push(`Reduce the stepdown${kp.ap && !fin && !p.singleDepth ? ", or untick <b>Keep stepdown</b>" : ""}.`);
+  else if(fin) fix.push("Type a lighter stepover or stepdown under Current.");
   else { const kept = [kp.ae && p.kind !== "slot" && "Keep stepover", kp.ap && "Keep stepdown"].filter(Boolean);
-    if(kept.length) fix.push(`Untick <b>${kept.join("</b> and <b>")}</b> so the optimizer can lighten the cut.`); }
-  const relax = [field && `raise <b>${field}</b>`, floor ? "lower <b>Min rough chip</b> (More limits, Cut)" : "lower <b>Min chip thickness</b> (More limits, Cut)"].filter(Boolean).join(", or ");
+    if(kept.length) fix.push(`Untick <b>${kept.join("</b> and <b>")}</b>.`); }
+  const relax = [field && `raise <b>${field}</b>`, floor ? "lower <b>Min rough chip</b>" : "lower <b>Min chip thickness</b>"].filter(Boolean).join(", or ");
   fix.push(`${fix.length ? "Or " : ""}${fix.length ? relax : relax[0].toUpperCase() + relax.slice(1)}.`);
-  return verdictHtml(`No result: too heavy for your limits${lim ? ` (${esc(lim)})` : ""}`, [], [["What to change", fix, "act"]], "bad") + `<div class="vn dim">${esc(z ? r.replace(/ A stepdown of .*$/, "") : r)}</div>`;
+  return verdictHtml(tip(`No result: too heavy for your limits${lim ? ` (${esc(lim)})` : ""}`, z ? r.replace(/ A stepdown of .*$/, "") : r), [], [["What to change", fix, "act"]], "bad");
 }
 /* The verdict: one headline, plain lines under it, then short lines in labelled groups. Empty groups are left out. */
 function verdictHtml(head, notes, groups, cls){
@@ -1021,14 +1052,15 @@ function renderChipAuto(){
   $("hmMin").placeholder = g(a.hmMin, 2);
   $("hexLbl").textContent = $("hexMax").value ? "Max chip thickness" : "Max chip thickness · auto";
   $("hmLbl").textContent = $("hmMin").value ? "Min chip thickness" : "Min chip thickness · auto";
-  $("deflMax").placeholder = p ? g(deflAuto(p), 2) : "1% Ø";
+  const oneD = mode === "one" || new Set(readable().map(q => q.tool.D)).size <= 1;
+  $("deflMax").placeholder = p && oneD ? g(deflAuto(p), 2) : "1% Ø";
   $("deflLbl").textContent = $("deflMax").value ? "Max tool deflection" : "Max tool deflection · auto";
 }
 
 function setCell(id, v, s){ $(id).textContent = typeof v === "string" ? v : g(v, s); }
 function renderOne(){
   const p = ops[idx], L = readLimits();
-  const ids = ["c_n","c_vf","c_fz","c_q","c_p","c_t","c_f","c_s","c_d","o_n","o_vf","o_ae","o_ap","o_fz","o_q","o_p","o_t","o_f","o_s","o_d"];
+  const ids = ["c_hex","o_hex","c_n","c_vf","c_fz","c_q","c_p","c_t","c_f","c_s","c_d","o_n","o_vf","o_ae","o_ap","o_fz","o_q","o_p","o_t","o_f","o_s","o_d"];
   ids.forEach(i => $(i).textContent = "–"); $("gain").textContent = ""; $("gainbox").classList.add("hidden");
   ["c_p","c_t","c_f","c_s","c_d"].forEach(i => { $(i).classList.remove("over"); $(i).title = ""; });
   ["c_rf","o_rf","c_rd","o_rd"].forEach(i => $(i).textContent = "–");
@@ -1050,7 +1082,7 @@ function renderOne(){
   if(document.activeElement !== $("c_ap")) $("c_ap").value = geo.ap > 0 ? +g(geo.ap, 4).replace(/,/g,"") : "";
   const R = results[opKey(p)] || {}, cur = R.cur, opt = R.opt;
   if(cur){
-    setCell("c_n", f(cur.n,0)); setCell("c_vf", f(cur.vf,0)); setCell("c_fz", cur.fz, 3);
+    setCell("c_n", f(cur.n,0)); setCell("c_vf", f(cur.vf,0)); setCell("c_fz", cur.fz, 3); if(isFinite(cur.hex)) setCell("c_hex", cur.hex, 3);
     setCell("c_q", cur.Q, 3); setCell("c_p", kw(cur), 2); setCell("c_t", cur.Mc / eta, 2); setCell("c_f", cur.peak, 3); setCell("c_s", cur.robustSlope, 3); setCell("c_d", cur.defl, 2);
   } else {
     setCell("c_n", p.op.n > 0 ? f(p.op.n,0) : "–"); setCell("c_vf", p.op.vf > 0 ? f(p.op.vf,0) : "–");
@@ -1058,7 +1090,7 @@ function renderOne(){
   if(opt && opt.ok){
     const b = opt.best;
     setCell("o_n", f(b.n,0)); setCell("o_vf", f(b.vf,0)); setCell("o_ae", b.ae, 3); setCell("o_ap", b.ap, 3);
-    setCell("o_fz", b.fz, 3); setCell("o_q", b.Q, 3); setCell("o_p", kw(b), 2); setCell("o_t", b.Mc / eta, 2); setCell("o_f", b.peak, 3); setCell("o_s", b.robustSlope, 3); setCell("o_d", b.defl, 2);
+    setCell("o_fz", b.fz, 3); if(isFinite(b.hex)) setCell("o_hex", b.hex, 3); setCell("o_q", b.Q, 3); setCell("o_p", kw(b), 2); setCell("o_t", b.Mc / eta, 2); setCell("o_f", b.peak, 3); setCell("o_s", b.robustSlope, 3); setCell("o_d", b.defl, 2);
     const Lo = effLimits(p, L), dl = deflLimit(p, L);
     /* Bars: the share of each limit the optimized cut uses. No limit, no bar. */
     const bar = (id, v, lim, what) => { const el = $(id), on = lim > 0 && isFinite(v); el.parentNode.classList.toggle("hidden", !on);
@@ -1068,10 +1100,10 @@ function renderOne(){
     let over = [];
     if(isFinish(p)){
       notes.push(`<b>${PASS_LABEL[passFor(p)]}:</b> engagement fixed${dl ? `, deflection ≤ ${g(dl,2)} mm` : ""}.`);
-      if(geo.from === "ae") notes.push(`Stepover is the ${g(geo.ae,3)} mm the roughing leaves on the wall.`);
-      if(geo.from === "ap") notes.push(`Stepdown is the ${g(geo.ap,3)} mm the roughing leaves on the floor.`);
+      if(geo.from === "ae") notes.push(`Stepover ${g(geo.ae,3)} mm: the roughing’s wall stock.`);
+      if(geo.from === "ap") notes.push(`Stepdown ${g(geo.ap,3)} mm: the roughing’s floor stock.`);
     }
-    if(opt.snapped) notes.push("Depth sits just under a whole flute pitch, where force is smoothest.");
+    if(opt.snapped) notes.push(tip("Depth set just under a flute pitch.", "Just under a whole flute pitch is where the force is smoothest."));
     if(cur){
       over = [...new Set(CutOpt.checkLimits(cur, Lo, cur.n).map(x => limitName(x.limit, Lo)))];
       const mark = (id, bad, what) => { if(bad){ $(id).classList.add("over"); $(id).title = `Over your ${what} limit`; } };
@@ -1080,10 +1112,10 @@ function renderOne(){
       mark("c_f", L.Fmax > 0 && cur.peak > L.Fmax * 1.005, "force");
       mark("c_s", L.slopeMax > 0 && cur.robustSlope > L.slopeMax * 1.005, "force slope");
       mark("c_d", dl > 0 && cur.defl > dl * 1.005, "deflection");
-      if(over.length) act.push(`The current cut is over your ${over.join(", ")} limit${over.length > 1 ? "s" : ""}.`);
-      if(cr && cr.rubbing) act.push(`The current ramp rubs: ${g(cr.hm,2)} mm average chip.`);
-      else if(cr && cr.thin) act.push(`The current ramp’s chip is ${g(cr.fz,2)} mm, under the ${g(cr.chipMin,2)} mm min ramp chip. Thin chips heat aluminium and weld it to the flutes.`);
-    } else notes.push("Couldn’t read the current cut fully, so there’s nothing to compare.");
+      if(over.length) act.push(`Current cut is over: ${over.join(", ")}.`);
+      if(cr && cr.rubbing) act.push(tip(`Current ramp rubs: ${g(cr.hm,2)} mm average chip.`, WHY_THIN));
+      else if(cr && cr.thin) act.push(tip(`Current ramp chip ${g(cr.fz,3)} mm, under the ${g(cr.chipMin,3)} mm minimum.`, WHY_THIN));
+    } else notes.push("Current cut not fully read: no comparison.");
     /* The gain: large above the table, and in the verdict's headline. */
     let gainTxt = "";
     if(cur && cur.Q > 0){
@@ -1095,50 +1127,55 @@ function renderOne(){
       gainTxt = same ? " Same removal rate as now." : ` <span class="g${down ? " down" : ""}">${down ? (r > 0.8 ? f((1 - r) * 100, 0) + "%" : f(1 / r, 1) + "×") : r < 1.2 ? f((r - 1) * 100, 0) + "%" : f(r, 1) + "×"} ${down ? "slower" : "faster"}</span>`;
     }
     /* A result sitting on a roughing floor: force is what holds it there. */
-    const fl = opt.floors || {}, kp = keeps(p), deeper = kp.ap && !p.singleDepth ? " A shallower stepdown allows a wider cut: untick <b>Keep stepdown</b>." : "";
+    const fl = opt.floors || {}, kp = keeps(p), deeper = kp.ap && !p.singleDepth ? " Untick <b>Keep stepdown</b> for a wider cut." : "";
     if(!isFinish(p) && !kp.ae && fl.aeMin > 0 && fl.aeMin < p.tool.D * 0.999 && b.ae <= fl.aeMin * 1.02)
-      act.push(`Stepover is at its ${g(fl.aeMin / p.tool.D * 100, 2)}% floor (${g(fl.aeMin,2)} mm).${deeper}` +
-        (!(L.vfmax > 0) ? ` The feed is ${f(b.vf,0)} mm/min: set <b>Max feed</b> (More limits, Machine) to what your machine can really do.` : ""));
+      act.push(`Stepover at its ${g(fl.aeMin / p.tool.D * 100, 2)}% floor (${g(fl.aeMin,2)} mm).${deeper}` +
+        (!(L.vfmax > 0) ? ` Feed is ${f(b.vf,0)} mm/min: set <b>Max feed</b> to what the machine really does.` : ""));
     else if(!isFinish(p) && fl.hexMin > 0 && b.hex <= fl.hexMin * 1.02)
-      act.push(`Chip is at its ${g(fl.hexMin,2)} mm roughing floor.${deeper}`);
+      act.push(`Chip at its ${g(fl.hexMin,2)} mm roughing floor.${deeper}`);
     const fm = fluteMismatch(p);
-    if(fm) act.push(`Flute count: the tool library says ${fm.stored}, the description says ${fm.described}. Using ${flutesFor(p).z}. Type the real count on the card.`);
+    if(fm) act.push(`Flutes: library says ${fm.stored}, description says ${fm.described}. Using ${flutesFor(p).z}; set it on the card.`);
     const ob = opt.bore;
     if(ob){
       const gm = ob.gm;
-      rampL.push(`${g(b.angle,2)}° on a Ø ${g(gm.dia,3)} mm helix (Ø ${g(gm.hole,3)} mm hole${gm.stock ? `, ${g(gm.stock,2)} mm stock left` : ""}), ${g(b.pitch,2)} mm down per turn, cut as a slot that deep.`);
-      if(ob.angleChanged) rampL.push(`Angle ${g(gm.angle,2)}° → <b>${g(b.angle,2)}°</b> (${b.angle < gm.angle ? "inside your Max ramp angle and limits" : "the fastest descent inside your limits"}).`);
-      rampL.push(`Chip ${g(b.chip,2)} mm (min ${g(ob.chipMin,2)}). Descends ${f(b.descent,0)} mm/min.`);
-      if(p.bore.finishing) rampL.push(`Fusion’s finishing pass${p.bore.finishStepover > 0 ? ` (${g(p.bore.finishStepover,2)} mm)` : ""} runs at this feed and rpm.`);
-      if(ob.runoutTight) act.push("With your runout the thinnest tooth falls under the min ramp chip. Less runout is the only fix.");
-      if(cur && cur.fz < ob.chipMin * 0.995) act.push(`The current chip is ${g(cur.fz,2)} mm, under the ${g(ob.chipMin,2)} mm min ramp chip. Thin chips heat aluminium and weld it to the flutes.`);
-      if(gm.dia < p.tool.D - 1e-9) act.push(`<b>Centre cutting:</b> the Ø ${g(gm.dia,3)} mm helix is narrower than the tool, so the tool’s centre cuts at almost no surface speed, where aluminium welds first. A tool under half the hole diameter, or a predrilled hole, avoids it.`);
-      if(gm.assumedAngle) assumed.push(`Angle ${g(gm.angle,2)}°: Use Ramp Angle is off in Fusion, so the bore runs on a pitch. Apply won’t change it.`);
-      else if(!p.bore.angleSrc) assumed.push("The angle is greyed out in Fusion, so Apply won’t change it.");
+      const left = [gm.stock && `${g(gm.stock,2)} mm stock`, gm.fin && `${g(gm.fin,2)} mm for finishing`].filter(Boolean);
+      rampL.push(`Ø ${g(gm.dia,3)} mm helix · ${ob.angleChanged ? `${g(gm.angle,2)}° → <b>${g(b.angle,2)}°</b>` : `${g(b.angle,2)}°`} · ${g(b.pitch,2)} mm/turn · descends ${f(b.descent,0)} mm/min`);
+      if(left.length) rampL.push(`Leaves ${left.join(" + ")} on the wall.`);
+      rampL.push(`Chip load ${g(b.chip,3)} mm (min ${g(ob.chipMin,3)}).`);
+      if(ob.slowed) rampL.push(tip(`Spindle slowed to ${f(b.n,0)} rpm by Max acceleration.`, `Max acceleration holds this small helix to ${f(b.vf,0)} mm/min; a faster spindle would thin the chip under the minimum.`));
+      
+      if(p.bore.multiPass) act.push(tip("<b>Multiple Passes is on:</b> the real cut is lighter than shown.", "Fusion cuts the bore in radial stepovers, not one full-width helix. These numbers are the first, full-width pass."));
+      if(ob.runoutTight) act.push("Runout puts the thinnest tooth under the min chip.");
+      if(cur && cur.fz < ob.chipMin * 0.995) act.push(tip(`Current chip load ${g(cur.fz,3)} mm, under the ${g(ob.chipMin,3)} mm minimum.`, WHY_THIN));
+      if(gm.dia < p.tool.D - 1e-9) act.push(tip("<b>Centre cutting:</b> use a tool under half the hole, or predrill.", `The Ø ${g(gm.dia,3)} mm helix is narrower than the tool. ` + WHY_CENTRE));
+      if(gm.fromPitch) rampL.push(`Use Ramp Angle is off: ${g(p.bore.pitch,3)} mm pitch, left alone.`);
+      else if(gm.assumedAngle) assumed.push(`Angle ${g(gm.angle,2)}°: ${p.bore.useAngle === false ? "Use Ramp Angle is off, pitch unread" : "not read"}. Not written.`);
+      else if(!p.bore.angleSrc) assumed.push(p.bore.useAngle === true ? "Angle greyed out in Fusion: not written." : "Use Ramp Angle unconfirmed: angle not written.");
     }
     const rp = R.ramp;
     if(rp && rp.vf > 0){
       setCell("o_rf", f(rp.vf, 0)); if(isFinite(rp.descent)) setCell("o_rd", rp.descent, 2);
       const as = [rp.gm.assumedAngle && `${g(rp.gm.angle,2)}°`, rp.gm.assumedDia && `Ø ${g(rp.gm.dia,3)} mm`].filter(Boolean);
-      rampL.push(`${g(rp.angle,2)}° on a Ø ${g(rp.dia,3)} mm helix, ${g(rp.pitch,2)} mm down per turn, cut as a slot that deep. Limited by <b>${esc(rp.bindLabel)}</b>.`);
-      if(rp.angleChanged) rampL.push(`Angle ${g(rp.gm.angle,2)}° → <b>${g(rp.angle,2)}°</b> (${rp.angle < rp.gm.angle ? "inside your Max ramp angle and limits" : "the fastest descent inside your limits"}).`);
-      rampL.push(`Chip ${g(rp.chip,2)} mm (min ${g(rp.chipMin,2)}).`);
-      if(rp.runoutTight) act.push("With your runout the thinnest tooth falls under the min ramp chip. Less runout is the only fix.");
+      rampL.push(`Ø ${g(rp.dia,3)} mm helix · ${rp.angleChanged ? `${g(rp.gm.angle,2)}° → <b>${g(rp.angle,2)}°</b>` : `${g(rp.angle,2)}°`} · ${g(rp.pitch,2)} mm/turn · limited by <b>${esc(rp.bindLabel)}</b>`);
+      
+      rampL.push(`Chip load ${g(rp.chip,3)} mm (min ${g(rp.chipMin,3)}).`);
+      if(rp.runoutTight) act.push("Runout puts the thinnest tooth under the min ramp chip.");
       const ev = RampPlan.evacuationRisk(geo.ap, rp.gm.minDia || rp.gm.dia, p.tool.D);
-      if(ev && ev.includes("deep")) act.push(`<b>Chip evacuation:</b> each ramp goes ${g(geo.ap,2)} mm down a closed helix, deeper than the tool is wide. Trapped chips get recut and weld: blow air or MQL down the hole, use a larger helix, or predrill.`);
-      if(ev && ev.includes("centre")) act.push(`<b>Centre cutting:</b> the Ø ${g(rp.gm.minDia || rp.gm.dia,3)} mm helix is narrower than the tool, so the tool’s centre cuts at almost no surface speed, where aluminium welds first. Raise <i>Minimum ramp diameter</i> above ${g(p.tool.D,3)} mm in Fusion` +
-        (widenPlan(p) ? ", or click Apply: its confirm offers to widen the helix." : "."));
-      if(rp.gm.minDia && rp.dia === rp.gm.minDia) rampL.push(`Checked at the Ø ${g(rp.gm.minDia,3)} mm minimum helix Fusion may shrink to.`);
-      if(cr && cr.descent > 0 && rp.descent > cr.descent * 1.05) rampL.push(`Descends ${f(rp.descent / cr.descent, 1)}× faster than now.`);
-      if(as.length) assumed.push(`Ramp ${as.join(" and ")}: the operation didn’t say.`);
-    } else if(rp && rp.skip) rampL.push(`Ramp feed left alone: ${esc(rp.skip)}.`);
+      if(ev && ev.includes("deep")) act.push(tip(`<b>Chip evacuation:</b> ${g(geo.ap,2)} mm deep ramp. Air or MQL, a larger helix, or predrill.`, "The ramp goes deeper than the tool is wide down a closed helix. Trapped chips get recut and weld."));
+      if(ev && ev.includes("centre")) act.push(tip(`<b>Centre cutting:</b> raise <i>Minimum ramp diameter</i> above ${g(p.tool.D,3)} mm`, `The Ø ${g(rp.gm.minDia || rp.gm.dia,3)} mm helix is narrower than the tool. ` + WHY_CENTRE) +
+        (widenPlan(p) ? ", or Apply and accept the wider helix." : "."));
+      if(rp.gm.minDia && rp.dia === rp.gm.minDia) rampL.push(`Checked at Fusion’s Ø ${g(rp.gm.minDia,3)} mm minimum helix.`);
+      if(cr && cr.descent > 0 && rp.descent > cr.descent * 1.05) rampL.push(`Descends ${f(rp.descent / cr.descent, 1)}× faster.`);
+      if(as.length) assumed.push(`Ramp ${as.join(", ")}`);
+    } else if(rp && rp.skip) rampL.push(`Ramp feed unchanged: ${esc(rp.skip)}.`);
     const hx = helixFor(p, L);
-    if(hx.assumed) assumed.push(`Helix ${g(hx.helix,3)}°. It moves the force peak${L.slopeMax ? " and the force rise limit" : ""}: enter the real angle on the card.`);
-    if(stickoutFor(p).assumed && dl) assumed.push(`Stickout ${g(stickoutFor(p).so,3)} mm. It sets the deflection: enter the real one on the card.`);
-    if(!MATERIALS[p.material]) assumed.push(`Material ${esc(materialFor(p))}: not saved on the setup yet.`);
-    $("verdict").innerHTML = verdictHtml(`Limited by <b>${esc(b.bindLabel)}</b>.${gainTxt}`, notes, [["Act on this", act, "act"], [bore ? "Bore" : "Ramp", rampL], ["Assumed", assumed]]);
+    if(hx.assumed) assumed.push(tip(`Helix ${g(hx.helix,3)}°`, "It moves the force peak and the force rise. Enter the real angle on the card."));
+    if(stickoutFor(p).assumed && dl) assumed.push(tip(`Stickout ${g(stickoutFor(p).so,3)} mm`, "It sets the deflection. Enter the real one on the card."));
+    if(!MATERIALS[p.material]) assumed.push(`Material ${esc(materialFor(p))} (not saved on the setup)`);
+    $("verdict").innerHTML = verdictHtml(`Limited by <b>${esc(b.bindLabel)}</b>.${gainTxt}`, notes, [["Act on this", act, "act"], [bore ? "Bore" : "Ramp", rampL], ["Assumed", assumed.length ? [assumed.join(" · ") + ". Set on the card."] : []]]);
   } else if(opt){
-    $("verdict").innerHTML = opt.plain ? esc(opt.reason) : failHtml(p, opt, L);
+    const rh = runoutHint(p, L);
+    $("verdict").innerHTML = (opt.plain ? esc(opt.reason) : failHtml(p, opt, L)) + (rh ? `<div class="vg act"><div class="vl">Check this first</div><div class="vi">${rh}</div></div>` : "");
   }
   drawCurve(cur, opt && opt.ok ? opt.best : null, L);
 }
@@ -1680,7 +1717,7 @@ function start(){
   loadProfiles().then(items => {
     profilesStore = items || {};
     const w = profilesStore[WORKING];
-    if(w){ writeLimits(Object.assign({}, w.limits, { usePow: w.usePow })); overrides = Object.assign({}, w.helix || {}); machineChoice = MACHINES[w.machine] ? w.machine : ""; }
+    if(w){ writeLimits(Object.assign({}, w.limits, { usePow: w.usePow })); overrides = Object.assign({}, w.helix || {}); machineChoice = MACHINES[w.machine] ? w.machine : ""; machinePrev = machineChoice && w.machinePrev || null; }
     renderProfiles();
     moreSummary();
     if(FUSION) send("readOps", {}).then(loadOps, () => setMsg("Couldn’t reach Fusion."));

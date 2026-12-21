@@ -53,6 +53,7 @@ BORE = {'tool_spindleSpeed': ('18000', 18000.0, True), 'tool_feedCutting': ('900
         'tool_feedRamp': ('tool_feedPlunge', 250.0, True), 'auto_holeTopDiameter': ('12.', 12.0, False),
         'useAngle': ('true', True, True), 'plungeAngle': ('2deg', 2.0, True),
         'doFinishingPasses': ('true', True, True), 'finishingStepover': ('0.15mm', 0.015, True),
+        'threadPitch': ('1', 0.1, False),
         'useStockToLeave': ('false', False, True), 'stockToLeave': ('0.1mm', 0.0, False)}
 BORE_OPS = [dict(cam_mapping.build_payload('bore', BORE, BORE_TOOL, op_name='Bore angle', material='Aluminium (wrought)'),
                  setup='Setup1', id='b#1', preset=None),
@@ -112,11 +113,17 @@ def main():
         page.evaluate("document.getElementById('more').open = true")
         page.fill('#hexMax', '0.07')
         page.press('#hexMax', 'Tab')
+        page.fill('#Fmax', '77')
+        page.press('#Fmax', 'Tab')
+        page.select_option('#msel', 'PrintNC')
+        page.select_option('#msel', '')
+        page.wait_for_timeout(400)
+        check('Custom puts back the limits from before the machine', page.input_value('#Fmax') == '77' and page.input_value('#stiffness') == '', page.input_value('#Fmax'))
         page.select_option('#msel', 'Milo')
         page.wait_for_timeout(600)
         got = {k: page.input_value('#' + k) for k in ('pmax', 'tmax', 'stiffness', 'tir', 'Fmax', 'hexMax')}
         check('machine preset fills its fields and leaves the chip limit',
-              got == {'pmax': '1.5', 'tmax': '0.6', 'stiffness': '3', 'tir': '0.008', 'Fmax': '50', 'hexMax': '0.07'} and page.is_checked('#usePow'), got)
+              got == {'pmax': '1.5', 'tmax': '0.6', 'stiffness': '2', 'tir': '0.01', 'Fmax': '40', 'hexMax': '0.07'} and page.is_checked('#usePow'), got)
         check('machine choice is saved with the working limits',
               (page.evaluate('window.__limits') or {}).get('__working', {}).get('machine') == 'Milo')
         page.click('#stiffOpen')
@@ -126,6 +133,9 @@ def main():
         page.wait_for_timeout(600)
         check('push test fills the stiffness (5 kg over 0.02 mm = 2.45 N/um)', page.input_value('#stiffness') == '2.45', page.input_value('#stiffness'))
         check('an edited machine shows as modified', page.eval_on_selector('#msel', 'e => e.selectedOptions[0].textContent') == 'Milo (modified)')
+        tiny = page.evaluate("runoutHint(Object.assign({}, ops[0], { tool: Object.assign({}, ops[0].tool, { D: 2 }) }), Object.assign(readLimits(), { tir: 0.01, hexMax: NaN }))")
+        check('runout that crowds a small tool is named, with the preset it came from', 'Milo preset' in tiny and 'Measure it' in tiny, tiny)
+        check('... and not for the same runout on this tool', page.evaluate("runoutHint(ops[0], readLimits())") == '')
         page.select_option('#msel', '')
         page.evaluate("writeLimits({}); document.getElementById('more').open = false; saveWorking(); invalidate()")
         page.wait_for_timeout(1500)
@@ -254,17 +264,19 @@ def bore_checks(pw):
     check('bore: the angle goes up to the Max ramp angle', 2 < angle <= 5 and f'2.0° → {angle:.1f}°' in v, (angle, v))
     check('bore: Apply writes rpm, feed and the angle, no geometry or pass change',
           it['id'] == 'b#1' and it['pass'] == 'rough' and not any(k in it for k in ('ae', 'ap', 'rampVf', 'rampAngle')), it)
-    pitch = math.pi * (12 - 6.35) * math.tan(math.radians(angle))
+    pitch = math.pi * (12 - 0.3 - 6.35) * math.tan(math.radians(angle))   # the finishing pass's 0.15 stays on the wall
     check('bore: the stepdown cell is the helix pitch', abs(float(page.inner_text('#o_ap')) - pitch) < 0.002 * pitch + 1e-3,
           (page.inner_text('#o_ap'), pitch))
     page.fill('#holein', '14')
     page.press('#holein', 'Tab')
     page.wait_for_timeout(1500)
-    check('bore: a typed hole diameter moves the helix', 'Ø 7.65 mm helix' in page.inner_text('#verdict'), page.inner_text('#verdict'))
+    check('bore: a typed hole diameter moves the helix', 'Ø 7.35 mm helix' in page.inner_text('#verdict'), page.inner_text('#verdict'))
     page.click('#next')
     page.wait_for_timeout(1200)
     v = page.inner_text('#verdict')
-    check('bore: Use Ramp Angle off is said', 'Use Ramp Angle is off' in v, v)
+    off = math.degrees(math.atan(1.0 / (math.pi * (12 - 0.3 - 6.35))))            # Fusion's 1 mm pitch on this helix: 3.4 deg
+    check('bore: Use Ramp Angle off runs on the pitch, as its angle', 'Use Ramp Angle is off' in v and '1.00 mm pitch' in v
+          and abs(float(page.inner_text('#o_ap')) - 1.0) < 0.01 and f'· {off:.1f}° ·' in v, (v, page.inner_text('#o_ap'), off))
     page.click('#apply')
     if page.inner_text('#apply').startswith('Confirm'):
         page.click('#apply')

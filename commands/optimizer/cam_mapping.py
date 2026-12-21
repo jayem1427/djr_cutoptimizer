@@ -68,7 +68,10 @@ MAX_RAMP_ANGLE = 15.0               # degrees; matches RampPlan.ANGLE_MAX in web
 # Bore: one helix down the hole. Verified (Fusion 2706, 7 bores): the helix angle is plungeAngle
 # (degrees), used when the useAngle checkbox ("Use Ramp Angle") is on; auto_holeTopDiameter is the
 # selected hole's diameter, its internal value in mm (12. -> 12.0), unlike other lengths (cm).
+# With useAngle off the helix runs on threadPitch ("Pitch", depth per turn; internal cm).
+# doMultiplePasses ("Multiple Passes") cuts the bore in radial stepovers instead of one helix.
 BORE_NAMES = {'hole': ['auto_holeTopDiameter'], 'angle': ['plungeAngle'], 'useAngle': ['useAngle'],
+              'pitch': ['threadPitch'], 'multiPass': ['doMultiplePasses'],
               'finishing': ['doFinishingPasses'], 'finishStepover': ['finishingStepover']}
 # The "Stock to Leave" checkbox that enables the two values (a boolean parameter).
 STOCK_FLAG = ['useStockToLeave']
@@ -324,7 +327,8 @@ def _flag(params: dict, names: list) -> Optional[bool]:
 def _bore_payload(op_name, strategy, label, card, tool, op, op_params, material, z) -> dict:
     """A bore: rpm and feed, the hole diameter and the helix angle. No stepover or stepdown.
 
-    The angle is writable only when Use Ramp Angle is on and the field isn't greyed out."""
+    The angle is writable only when Use Ramp Angle is read as on and the field isn't greyed out.
+    With it off, the pitch (mm per turn) is read instead and nothing about the helix is written."""
     src = {'n': found_name(op_params, OP_NAMES['n'], 'rpm'), 'vf': found_name(op_params, OP_NAMES['vf'], 'feed'),
            'ae': None, 'ap': None}
     hole = None
@@ -335,9 +339,10 @@ def _bore_payload(op_name, strategy, label, card, tool, op, op_params, material,
             break
     use_angle = _flag(op_params, BORE_NAMES['useAngle'])
     angle = read_value(op_params, BORE_NAMES['angle'], 'deg') if use_angle is not False else None
-    angle_src = found_name(op_params, BORE_NAMES['angle'], 'deg') if use_angle is not False else None
+    angle_src = found_name(op_params, BORE_NAMES['angle'], 'deg') if use_angle is True else None
     if angle_src and not editable(op_params, angle_src):
         angle_src = None
+    pitch = read_value(op_params, BORE_NAMES['pitch'], 'len') if use_angle is False else None
     finishing = _flag(op_params, BORE_NAMES['finishing'])
     stock_on = _flag(op_params, STOCK_FLAG)
     stock = read_value(op_params, STOCK_NAMES['radial'], 'len') if stock_on else 0.0
@@ -351,6 +356,8 @@ def _bore_payload(op_name, strategy, label, card, tool, op, op_params, material,
            'stock': {}, 'stockSrc': {}, 'stockOn': None, 'ramp': None, 'rampSrc': {}, 'rampDiaSrc': {},
            'linked': linked, 'singleDepth': False,
            'bore': {'hole': hole, 'angle': angle, 'angleSrc': angle_src, 'useAngle': use_angle,
+                    'pitch': pitch if pitch and pitch > 0 else None,
+                    'multiPass': _flag(op_params, BORE_NAMES['multiPass']) is True,
                     'finishing': finishing, 'finishStepover': read_value(op_params, BORE_NAMES['finishStepover'], 'len') if finishing else None,
                     'stock': stock if stock and stock > 0 else 0.0}}
     said = flutes_in_description(card['description'])

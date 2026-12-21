@@ -349,6 +349,14 @@ class BuildPayload(unittest.TestCase):
         off = cam_mapping.build_payload('bore', dict(base, useAngle=('false', False, True)), tool)
         self.assertIsNone(off['bore']['angleSrc'])
         self.assertIsNone(off['bore']['angle'])                                # a pitch drives the helix then
+        self.assertIsNone(off['bore']['pitch'])                                # ... and this bore has none to read
+        pitched = cam_mapping.build_payload('bore', dict(base, useAngle=('false', False, True), threadPitch=('1', 0.1, True)), tool)
+        self.assertAlmostEqual(pitched['bore']['pitch'], 1.0)                  # internal cm -> mm
+        self.assertIsNone(on['bore']['pitch'])                                 # ignored while the angle drives it
+        unknown = cam_mapping.build_payload('bore', base, tool)                # no useAngle parameter at all
+        self.assertAlmostEqual(unknown['bore']['angle'], 2.0)
+        self.assertIsNone(unknown['bore']['angleSrc'])                         # never write an angle we can't confirm is in use
+        self.assertTrue(cam_mapping.build_payload('bore', dict(base, doMultiplePasses=('true', True, True)), tool)['bore']['multiPass'])
         grey = cam_mapping.build_payload('bore', dict(base, useAngle=('true', True, True), plungeAngle=('2deg', 2.0, False)), tool)
         self.assertIsNone(grey['bore']['angleSrc'])
         stock = cam_mapping.build_payload('bore', dict(base, useStockToLeave=('true', True, True), stockToLeave=('0.1mm', 0.01, True)), tool)
