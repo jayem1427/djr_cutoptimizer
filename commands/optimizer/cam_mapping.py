@@ -69,9 +69,12 @@ MAX_RAMP_ANGLE = 15.0               # degrees; matches RampPlan.ANGLE_MAX in web
 # (degrees), used when the useAngle checkbox ("Use Ramp Angle") is on; auto_holeTopDiameter is the
 # selected hole's diameter, its internal value in mm (12. -> 12.0), unlike other lengths (cm).
 # With useAngle off the helix runs on threadPitch ("Pitch", depth per turn; internal cm).
-# doMultiplePasses ("Multiple Passes") cuts the bore in radial stepovers instead of one helix.
+# doMultiplePasses ("Multiple Passes") cuts numberOfStepovers helixes, each `stepover` wider.
+# Verified in Fusion 2707: the helix runs at the cutting feed and spindle speed (not the ramp
+# ones), drops (rough bored dia) x tan(plungeAngle) per turn, and leaves finishingStepover.
 BORE_NAMES = {'hole': ['auto_holeTopDiameter'], 'angle': ['plungeAngle'], 'useAngle': ['useAngle'],
               'pitch': ['threadPitch'], 'multiPass': ['doMultiplePasses'],
+              'passes': ['numberOfStepovers'], 'passStepover': ['stepover'],
               'finishing': ['doFinishingPasses'], 'finishStepover': ['finishingStepover']}
 # The "Stock to Leave" checkbox that enables the two values (a boolean parameter).
 STOCK_FLAG = ['useStockToLeave']
@@ -344,6 +347,11 @@ def _bore_payload(op_name, strategy, label, card, tool, op, op_params, material,
         angle_src = None
     pitch = read_value(op_params, BORE_NAMES['pitch'], 'len') if use_angle is False else None
     finishing = _flag(op_params, BORE_NAMES['finishing'])
+    multi = _flag(op_params, BORE_NAMES['multiPass']) is True
+    passes = None
+    for name in BORE_NAMES['passes']:
+        if name in op_params:
+            passes = _num(op_params[name][1])
     stock_on = _flag(op_params, STOCK_FLAG)
     stock = read_value(op_params, STOCK_NAMES['radial'], 'len') if stock_on else 0.0
     op['ae'], op['ap'] = tool['D'], None
@@ -357,7 +365,8 @@ def _bore_payload(op_name, strategy, label, card, tool, op, op_params, material,
            'linked': linked, 'singleDepth': False,
            'bore': {'hole': hole, 'angle': angle, 'angleSrc': angle_src, 'useAngle': use_angle,
                     'pitch': pitch if pitch and pitch > 0 else None,
-                    'multiPass': _flag(op_params, BORE_NAMES['multiPass']) is True,
+                    'multiPass': multi, 'passes': passes if multi and passes and passes >= 1 else 1,
+                    'passStepover': read_value(op_params, BORE_NAMES['passStepover'], 'len') if multi else None,
                     'finishing': finishing, 'finishStepover': read_value(op_params, BORE_NAMES['finishStepover'], 'len') if finishing else None,
                     'stock': stock if stock and stock > 0 else 0.0}}
     said = flutes_in_description(card['description'])

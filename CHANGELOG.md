@@ -1,16 +1,16 @@
 # Changelog
 
-## v0.10.0 — unreleased (dev branch)
+## v0.10.0 — 2026-12-21
 
-Checked in headless Chrome only, not in Fusion.
+Machine presets, shorter verdicts with chip load, and a bore model corrected against Fusion. The bore geometry was measured in Fusion 2707; the panel itself was checked in headless Chrome.
 
 **Machine presets.** A **Machine** dropdown at the top of Limits fills in typical limits for a class of machine: Light hobby mill, Belt-drive router, Milo, PrintNC, Pro hobby mill, Benchtop VMC, Light VMC, Large VMC. It sets max spindle speed, spindle power and torque, max feed, max acceleration, machine stiffness, feed actually reached, tool runout, max force and force rise per degree, and ticks *Limit spindle power*. Material, chip, ramp and finish limits are left alone. Editing one of those fields shows the machine as "(modified)". The choice is saved with the working limits and with a saved profile. Choosing *Custom* again puts back the limits from before. Some figures are published (Milo's 2,000 mm/min and 200 mm/s² from its firmware config, the Tormach, Haas and DMG spindle and feed data) and the rest are estimates, stiffness above all; the README says which. When runout takes most of a small tool's chip window and nothing fits, the refusal now names the runout and the preset it came from.
 
 **Shorter verdicts, chip load in the table.** The verdict is one short line per point, with the reason on hover. The results table shows *Chip load* (feed per tooth) and *Chip thickness* for the current and optimized cut.
 
-**Bore fixes (change results).** With *Use Ramp Angle* off the bore is modelled on Fusion's pitch instead of an assumed 2°. The roughing helix leaves the finishing pass's stepover on the wall. *Multiple Passes* is flagged. The angle is written only when *Use Ramp Angle* reads as on. When *Max acceleration* caps the feed round a small helix, the spindle slows to keep the chip instead of refusing the bore.
+**Bore fixes (change results).** With *Use Ramp Angle* off the bore is modelled on Fusion's pitch instead of an assumed 2°. The roughing helix leaves the finishing pass's stepover on the wall. With *Multiple Passes* the first, full-width helix is the one optimized. The angle is written only when *Use Ramp Angle* reads as on. When *Max acceleration* caps the feed round a small helix, the spindle slows to keep the chip instead of refusing the bore.
 
-**Bore: ramp feed and ramp spindle speed (changes results).** A bore's helix may run at Fusion's ramp feed, not the cutting feed. A bore whose ramp feed is still the tool's slow plunge feed then rubs however fast the cutting feed is set, and v0.9.0 neither saw that nor changed it. The current cut is now judged at whichever feed and speed give the thinner chip, the verdict says when the two differ, and Apply writes the optimized values to both.
+**Bore pitch measured in Fusion (changes results).** Test bores posted from Fusion 2707 show each turn of the helix drops (rough bored Ø) × tan(angle), not π × helix Ø × tan(angle) as v0.9.0 assumed, so v0.9.0 modelled a bore's slot 1.5 to 3 times too deep and proposed angles that were too shallow. The model now uses the real helix angle and shows and writes Fusion's. The same tests confirmed that the helix runs at the cutting feed and spindle speed (not the ramp ones), that the roughing helix leaves the finishing stepover, and that *Pitch* is mm per turn.
 
 **Model in sync with the web calculator.** `web/optimizer.js` and cutcalculator's `optimizer.js` are the same 1.2.0 file again, and the sync test passes.
 

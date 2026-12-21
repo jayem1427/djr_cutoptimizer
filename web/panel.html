@@ -778,16 +778,23 @@ function currentRamp(p, L){
    With Use Ramp Angle off the helix runs on Fusion's pitch, read as the angle it makes on this
    helix and never written; 2° is assumed only when neither can be read. */
 const BORE_ANGLE_DEFAULT = 2;
+/* Measured in Fusion: the helix drops (rough bored Ø) × tan(Fusion's angle) per turn, so the
+   angle of the tool-centre helix is not Fusion's number. `angle` is the real one the model uses;
+   `nominal` is Fusion's, and toNominal converts back for display and Apply. */
 function boreGeom(p){
-  const b = p.bore || {}, D = p.tool.D, o = geomOverride(p);
+  const b = p.bore || {}, D = p.tool.D, o = geomOverride(p), deg = 180 / Math.PI;
   const typed = isFinite(o.hole) && o.hole > 0, holeIn = typed ? o.hole : b.hole;
   const stock = b.stock > 0 ? b.stock : 0, fin = b.finishing && b.finishStepover > 0 ? b.finishStepover : 0;
   /* The roughing helix leaves the stock to leave, and the finishing pass's stepover, on the wall. */
-  const hole = holeIn > 0 ? holeIn - 2 * stock - 2 * fin : NaN, dia = hole - D;
-  let angle = b.angle > 0 && b.angle < 45 ? b.angle : null, fromPitch = false;
-  /* Use Ramp Angle off: the helix drops the pitch each turn, which is this angle on this helix. */
-  if(!angle && b.pitch > 0 && dia > 0.01){ angle = Math.atan(b.pitch / (Math.PI * dia)) * 180 / Math.PI; fromPitch = true; }
-  return { hole, holeIn, typed, dia, angle: angle || BORE_ANGLE_DEFAULT, assumedAngle: !angle, fromPitch, stock, fin };
+  const hole = holeIn > 0 ? holeIn - 2 * stock - 2 * fin : NaN, last = hole - D;
+  /* Multiple Passes: the first helix is the narrow one that cuts full width. */
+  const extra = b.multiPass && b.passes > 1 && b.passStepover > 0 ? (b.passes - 1) * b.passStepover : 0;
+  const dia = last - 2 * extra > 0.01 ? last - 2 * extra : last, k = hole / (Math.PI * dia);
+  const nominal = b.angle > 0 && b.angle < 45 ? b.angle : null, fromPitch = !nominal && b.pitch > 0 && dia > 0.01;
+  const real = n => Math.atan(k * Math.tan(n / deg)) * deg;
+  const angle = nominal ? real(nominal) : fromPitch ? Math.atan(b.pitch / (Math.PI * dia)) * deg : real(BORE_ANGLE_DEFAULT);
+  return { hole, holeIn, typed, dia, last, passes: extra ? b.passes : 1, angle, nominal: nominal || (fromPitch ? null : BORE_ANGLE_DEFAULT),
+    toNominal: a => Math.atan(Math.tan(a / deg) / k) * deg, assumedAngle: !nominal && !fromPitch, fromPitch, stock, fin };
 }
 function boreQ(vf, angle, hole, D){
   const core = Math.max(0, hole - 2 * D);
@@ -811,14 +818,16 @@ function optimizeBore(p, L){
   if(rl.skip) return { ok:false, plain:true, reason:`No bore feed fits: ${rl.skip}.` };
   const { t, Lo } = rl, canAngle = !!(p.bore.angleSrc && !gm.assumedAngle);
   let skip = null;
-  const pick = RampPlan.chooseAngle(gm.angle, canAngle ? (L.rampMax > 0 ? L.rampMax : "") : null, a => {
+  /* Fusion takes at most 15° as its own angle; the search runs on the real helix angle. */
+  const cap = Math.min(L.rampMax > 0 ? L.rampMax : 3, Math.atan(gm.hole / (Math.PI * gm.dia) * Math.tan(15 * Math.PI / 180)) * 180 / Math.PI);
+  const pick = RampPlan.chooseAngle(gm.angle, canAngle ? cap : null, a => {
     const r = rampAt(t, Lo, [gm.dia], a, true);
     if(!r || r.skip){ skip = skip || (r && r.skip); return null; }
     return { vf: r.vf, raw: r };
   });
   if(!pick){
     const why = String(skip || "no feed fits your limits").replace(/ A stepdown of .*$/, "").replace(/\.$/, "");
-    return { ok:false, plain:true, reason:`No bore feed fits at ${canAngle ? "any angle up to your Max ramp angle" : g(gm.angle,2) + "°"}: ${why}.` +
+    return { ok:false, plain:true, reason:`No bore feed fits at ${canAngle ? "any angle up to your Max ramp angle" : g(gm.nominal || gm.angle,2) + "°"}: ${why}.` +
       (canAngle ? " Relax the binding limit." : " A shallower angle in Fusion, or a relaxed limit, would help.") };
   }
   const r = pick.result.raw, b = Object.assign({}, r.edge);
@@ -827,7 +836,7 @@ function optimizeBore(p, L){
   b.bindLabel = r.accel ? "max acceleration round the helix" : limitName(r.edge.bind, Lo);
   b.defl = deflection(b.peak, D, stickoutFor(p).so);
   return { ok:true, best:b, bore:{ gm, canAngle, slowed: r.accel && b.n < (Lo.nmax > 0 ? Lo.nmax : Infinity) * 0.999, chipMin: rl.chipMin, runoutTight: rl.runoutTight,
-    angleChanged: Math.abs(pick.angle - gm.angle) > 1e-6 } };
+    nominal: Math.min(15, gm.toNominal(pick.angle)), angleChanged: Math.abs(pick.angle - gm.angle) > 1e-6 } };
 }
 
 function optimizeOp(p, L, bulk){
@@ -1139,17 +1148,17 @@ function renderOne(){
     if(ob){
       const gm = ob.gm;
       const left = [gm.stock && `${g(gm.stock,2)} mm stock`, gm.fin && `${g(gm.fin,2)} mm for finishing`].filter(Boolean);
-      rampL.push(`Ø ${g(gm.dia,3)} mm helix · ${ob.angleChanged ? `${g(gm.angle,2)}° → <b>${g(b.angle,2)}°</b>` : `${g(b.angle,2)}°`} · ${g(b.pitch,2)} mm/turn · descends ${f(b.descent,0)} mm/min`);
+      rampL.push(`Ø ${g(gm.dia,3)} mm helix · ${gm.fromPitch ? "" : (ob.angleChanged ? `${g(gm.nominal,2)}° → <b>${g(ob.nominal,2)}°</b>` : `${g(ob.nominal,2)}°`) + " · "}${g(b.pitch,2)} mm/turn · descends ${f(b.descent,0)} mm/min`);
       if(left.length) rampL.push(`Leaves ${left.join(" + ")} on the wall.`);
       rampL.push(`Chip load ${g(b.chip,3)} mm (min ${g(ob.chipMin,3)}).`);
       if(ob.slowed) rampL.push(tip(`Spindle slowed to ${f(b.n,0)} rpm by Max acceleration.`, `Max acceleration holds this small helix to ${f(b.vf,0)} mm/min; a faster spindle would thin the chip under the minimum.`));
       
-      if(p.bore.multiPass) act.push(tip("<b>Multiple Passes is on:</b> the real cut is lighter than shown.", "Fusion cuts the bore in radial stepovers, not one full-width helix. These numbers are the first, full-width pass."));
+      if(p.bore.multiPass) act.push(tip(`<b>Multiple Passes:</b> shown for the first of ${gm.passes} helixes; the rest cut lighter.`, "Fusion cuts the bore as several helixes, each a stepover wider. The first cuts full width and is the one optimized; the removal rate covers that pass only."));
       if(ob.runoutTight) act.push("Runout puts the thinnest tooth under the min chip.");
       if(cur && cur.fz < ob.chipMin * 0.995) act.push(tip(`Current chip load ${g(cur.fz,3)} mm, under the ${g(ob.chipMin,3)} mm minimum.`, WHY_THIN));
       if(gm.dia < p.tool.D - 1e-9) act.push(tip("<b>Centre cutting:</b> use a tool under half the hole, or predrill.", `The Ø ${g(gm.dia,3)} mm helix is narrower than the tool. ` + WHY_CENTRE));
       if(gm.fromPitch) rampL.push(`Use Ramp Angle is off: ${g(p.bore.pitch,3)} mm pitch, left alone.`);
-      else if(gm.assumedAngle) assumed.push(`Angle ${g(gm.angle,2)}°: ${p.bore.useAngle === false ? "Use Ramp Angle is off, pitch unread" : "not read"}. Not written.`);
+      else if(gm.assumedAngle) assumed.push(`Angle ${g(gm.nominal,2)}°: ${p.bore.useAngle === false ? "Use Ramp Angle is off, pitch unread" : "not read"}. Not written.`);
       else if(!p.bore.angleSrc) assumed.push(p.bore.useAngle === true ? "Angle greyed out in Fusion: not written." : "Use Ramp Angle unconfirmed: angle not written.");
     }
     const rp = R.ramp;
@@ -1298,7 +1307,7 @@ function applyItem(p, o){
     if(rp.angleChanged && p.rampSrc && p.rampSrc.angle) it.rampAngle = rp.angle; }
   if(p.kind === "bore"){
     const ob = results[opKey(p)].opt.bore;
-    if(ob && ob.angleChanged && ob.canAngle) it.boreAngle = b.angle;
+    if(ob && ob.angleChanged && ob.canAngle) it.boreAngle = ob.nominal;
     return it;
   }
   if(ps === "rough"){

@@ -264,7 +264,7 @@ def bore_checks(pw):
     check('bore: the angle goes up to the Max ramp angle', 2 < angle <= 5 and f'2.0° → {angle:.1f}°' in v, (angle, v))
     check('bore: Apply writes rpm, feed and the angle, no geometry or pass change',
           it['id'] == 'b#1' and it['pass'] == 'rough' and not any(k in it for k in ('ae', 'ap', 'rampVf', 'rampAngle')), it)
-    pitch = math.pi * (12 - 0.3 - 6.35) * math.tan(math.radians(angle))   # the finishing pass's 0.15 stays on the wall
+    pitch = (12 - 0.3) * math.tan(math.radians(angle))   # measured in Fusion: rough bored dia x tan(angle); 0.15 stays for finishing
     check('bore: the stepdown cell is the helix pitch', abs(float(page.inner_text('#o_ap')) - pitch) < 0.002 * pitch + 1e-3,
           (page.inner_text('#o_ap'), pitch))
     page.fill('#holein', '14')
@@ -274,9 +274,8 @@ def bore_checks(pw):
     page.click('#next')
     page.wait_for_timeout(1200)
     v = page.inner_text('#verdict')
-    off = math.degrees(math.atan(1.0 / (math.pi * (12 - 0.3 - 6.35))))            # Fusion's 1 mm pitch on this helix: 3.4 deg
-    check('bore: Use Ramp Angle off runs on the pitch, as its angle', 'Use Ramp Angle is off' in v and '1.00 mm pitch' in v
-          and abs(float(page.inner_text('#o_ap')) - 1.0) < 0.01 and f'· {off:.1f}° ·' in v, (v, page.inner_text('#o_ap'), off))
+    check('bore: Use Ramp Angle off runs on the pitch', 'Use Ramp Angle is off' in v and '1.00 mm pitch' in v
+          and abs(float(page.inner_text('#o_ap')) - 1.0) < 0.01 and '°' not in v.split('BORE')[1].split('\n')[1], (v, page.inner_text('#o_ap')))
     page.click('#apply')
     if page.inner_text('#apply').startswith('Confirm'):
         page.click('#apply')
@@ -287,6 +286,13 @@ def bore_checks(pw):
     page.wait_for_timeout(2000)
     check('bore: bulk rows say Bore, no pass select', page.locator('#btbody select').count() == 0
           and page.eval_on_selector_all('#btbody td', 'els => els.filter(e => e.textContent === "Bore").length') == 2)
+    # The geometry Fusion 2707 posted for a 12 mm hole, 4 mm tool, 0.15 finishing: r 3.85, 0.4086 mm/turn at 2 deg, 1.0236 at 5 deg;
+    # with 2 passes 1 mm apart the first helix is r 2.85.
+    fus = page.evaluate('''(() => { const q = (b) => boreGeom({ tool: { D: 4 }, bore: Object.assign({ hole: 12, finishing: true, finishStepover: 0.15 }, b) });
+      const a = q({ angle: 2 }), c = q({ angle: 5 }), m = q({ pitch: 1, multiPass: true, passes: 2, passStepover: 1 });
+      return [a.dia, RampPlan.pitch(a.dia, a.angle), RampPlan.pitch(c.dia, c.angle), a.toNominal(a.angle), m.dia, RampPlan.pitch(m.dia, m.angle)]; })()''')
+    want = [7.7, 0.4086, 1.0236, 2.0, 5.7, 1.0]
+    check('bore: geometry matches what Fusion posted', all(abs(x - y) < 6e-4 for x, y in zip(fus, want)), fus)
     check('bore: no JavaScript errors', not errs, errs)
     browser.close()
 
