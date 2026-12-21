@@ -350,6 +350,14 @@ class BuildPayload(unittest.TestCase):
         self.assertIsNone(off['bore']['angleSrc'])
         self.assertIsNone(off['bore']['angle'])                                # a pitch drives the helix then
         self.assertIsNone(off['bore']['pitch'])                                # ... and this bore has none to read
+        # The helix may run at the ramp feed: it is read, and written with the cutting feed.
+        split = cam_mapping.build_payload('bore', dict(base, tool_feedRamp=('tool_feedPlunge', 250.0, True),
+                                                       tool_rampSpindleSpeed=('tool_spindleSpeed', 16000.0, True)), tool)
+        self.assertEqual(split['bore']['helixVf'], 250.0)
+        self.assertEqual(split['bore']['helixSrc'], {'vf': 'tool_feedRamp'})   # the speed follows tool_spindleSpeed: link kept
+        w = cam_mapping.plan_writes(split['src'], {'n': 20000, 'vf': 1200, 'rampVf': 1200}, 0.0, ramp_src=split.get('rampSrc'), bore=split['bore'])
+        self.assertIn(('tool_feedRamp', '1200 mm/min', 'feed', 1200.0), w)
+        self.assertIn(('tool_feedCutting', '1200 mm/min', 'feed', 1200.0), w)
         pitched = cam_mapping.build_payload('bore', dict(base, useAngle=('false', False, True), threadPitch=('1', 0.1, True)), tool)
         self.assertAlmostEqual(pitched['bore']['pitch'], 1.0)                  # internal cm -> mm
         self.assertIsNone(on['bore']['pitch'])                                 # ignored while the angle drives it
