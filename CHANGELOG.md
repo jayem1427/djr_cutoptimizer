@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.11.2 — 2026-12-22
+
+*Max ramp force* is removed again: results are the same as v0.11.0. A flat force cap pushed every ramp onto the narrowest helix, which puts more of the cut on the end teeth, and refused bores over about 1.7 × the tool. Force was not what welded the ramps this model was built after.
+
+## v0.11.1 — 2026-12-22
+
+Added a *Max ramp force* limit (40 N at 1/4 in, scaled by diameter squared). Withdrawn in v0.11.2; don't use this version.
+
 ## v0.11.0 — 2026-12-21
 
 A helix model for entry ramps and bores, built after two ramps welded a 1/4" 3-flute tool in 6061 and the second one snapped it. **Results change for every helical ramp and bore**, most of all in aluminium. Checked by the Node and Python tests and the panel in headless Chrome; the values it gives were written to one Fusion 2707 document by hand, not through Apply.
