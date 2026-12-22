@@ -149,12 +149,12 @@ def main():
         v = page.inner_text('#verdict')
         print('--- verdict (Rough)\n' + v)
         check('verdict flags the trench round a post', 'trench its own width' in v and '8.65' in v, v)
-        check('verdict moves the helix under the tool', 'Ø 15 → Ø 6.03 mm' in v and 'no post' in v, v)
+        check('verdict moves the helix under the tool', 'Ø 15 → Ø 4.13 mm' in v and 'no post' in v, v)
         check('verdict shows the end-tooth chip at or over its minimum', 'End teeth' in v and '(min 4.0)' in v, v)
         check('verdict slows the ramp spindle to the max ramp speed', 'Ramp spindle' in v and '244 m/min' in v, v)
         rp = page.evaluate('(() => { const r = results[opKey(ops[idx])].ramp; return { n: r.n, vf: r.vf, angle: r.angle, end: r.endChip, chip: r.chip, peak: r.edge.peak, dia: r.dia }; })()')
-        check('ramp: end chip >= 4 um, angle <= 5 deg, rpm at the 244 m/min cap, load within 75 % of the force limit',
-              rp['end'] >= 0.004 - 1e-9 and rp['angle'] <= 5 and abs(rp['n'] - 12231) <= 1 and rp['peak'] <= 100 * 0.75 + 0.05, rp)
+        check('ramp: end chip >= 4 um, angle <= 5 deg, rpm at the 244 m/min cap, load within the 40 N max ramp force, on the Ø4.13 helix',
+              rp['end'] >= 0.004 - 1e-9 and rp['angle'] <= 5 and abs(rp['n'] - 12231) <= 1 and rp['peak'] <= 40.05 and abs(rp['dia'] - 4.13) < 0.011, rp)
         # an op with no ramp spindle speed to write: the feed must feed the end teeth at the cutting rpm
         nr = page.evaluate("""(() => { const p = JSON.parse(JSON.stringify(ops[idx])); p.rampSrc.n = null;
             const L = readLimits(), b = results[opKey(ops[idx])].opt.best, r = rampCut(p, L, b);
@@ -167,6 +167,11 @@ def main():
         check('a ramp left alone holds its rpm, or scales its feed with the new rpm',
               held['own'] == {'rampN': held['n']} and abs(held['scaled'].get('rampVf', 0) - held['vf'] * 1.5) < 1e-6, held)
         # force-bound: the helix stays inside 75 % of the force limit, going narrower if it must
+        page.evaluate("document.getElementById('more').open = true")
+        page.fill('#rampF', '0')
+        page.press('#rampF', 'Tab')
+        off = page.evaluate('(() => { const r = results[opKey(ops[idx])].ramp || {}; return { dia: r.dia, peak: r.edge && r.edge.peak }; })()') if page.wait_for_timeout(1200) is None else None
+        check('Max ramp force 0: off, the full helix comes back', abs(off['dia'] - 6.03) < 0.011 and off['peak'] > 40.05, off)
         page.fill('#Fmax', '60')
         page.press('#Fmax', 'Tab')
         page.wait_for_timeout(1200)
@@ -176,13 +181,15 @@ def main():
               not fb['skip'] and fb['peak'] <= 45.05 and fb['narrowed'] and fb['dia'] < 6.0 and fb['end'] >= 0.004 - 1e-9, fb)
         page.fill('#Fmax', '100')
         page.press('#Fmax', 'Tab')
+        page.fill('#rampF', '')
+        page.press('#rampF', 'Tab')
         page.wait_for_timeout(1200)
         page.click('#apply')
         t = box()
         print('--- confirm (Rough)\n' + t)
         check('confirm names the linked ramp feed', 'Ramp feed is linked to tool_feedPlunge and will become a fixed number' in t, t)
         check('helix box is offered, ticked', page.is_visible('#helixChk') and page.is_checked('#helixChk'))
-        check('confirm names the new diameters', '15 → 6.03' in t and '12 → 3.18' in t, t)
+        check('confirm names the new diameters', '15 → 4.13' in t and '12 → 3.18' in t, t)
         page.wait_for_timeout(4500)
         check('a confirm with content does not time out', page.inner_text('#apply').startswith('Confirm'))
         page.uncheck('#helixChk')
@@ -194,7 +201,7 @@ def main():
         page.wait_for_timeout(600)
         item = calls('apply')[-1]['items'][0]
         check('apply item carries the helix diameters, a ramp feed and the ramp rpm',
-              item.get('rampDia') == 6.03 and item.get('rampMinDia') == 3.18 and item.get('rampVf', 0) > 0 and abs(item.get('rampN', 0) - 12231) <= 1, item)
+              item.get('rampDia') == 4.13 and item.get('rampMinDia') == 3.18 and item.get('rampVf', 0) > 0 and abs(item.get('rampN', 0) - 12231) <= 1, item)
         check('apply item id is the unique id', item['id'] == 'Setup1␟Rough␟#1', item['id'])
         t = box()
         print('--- report\n' + t)
@@ -291,6 +298,11 @@ def bore_checks(pw):
           'No bore feed fits' in v and 'end teeth need' in v, v)
     page.fill('#Fmax', '100')
     page.press('#Fmax', 'Tab')
+    page.wait_for_timeout(1500)
+    v = page.inner_text('#verdict')
+    check('bore: a hole this wide is refused at the 40 N max ramp force, which is named', 'No bore feed fits' in v and 'Max ramp force is 40' in v, v)
+    page.fill('#rampF', '0')
+    page.press('#rampF', 'Tab')
     page.wait_for_timeout(1500)
     v = page.inner_text('#verdict')
     print('--- bore verdict\n' + v)

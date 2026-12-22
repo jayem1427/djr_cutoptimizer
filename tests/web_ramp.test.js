@@ -208,3 +208,11 @@ test("helix to write: just under the tool less its corner radii, no post", () =>
   assert.equal(R.rpmForSpeed("", 6.35), Infinity);
   assert.equal(R.anglesToTry(2, "", 5).at(-1), 5);                        // the material's ceiling when the limit is blank
 });
+
+test("max ramp force scales with the tool's cross-section", () => {
+  assert.equal(R.RAMP_FORCE, 40);
+  assert.ok(Math.abs(R.rampForce(6.35, 40) - 40) < 1e-9);
+  assert.ok(Math.abs(R.rampForce(3.175, 40) - 10) < 1e-9);
+  assert.ok(Math.abs(R.rampForce(9.525, 40) - 90) < 1e-9);
+  assert.equal(R.rampForce(6.35, 0), Infinity);
+});

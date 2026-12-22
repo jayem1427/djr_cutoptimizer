@@ -34,6 +34,11 @@
   /* Share of the force, torque and power limits a helix may use. The force model sees the side
      teeth cutting a slot one lap deep; the end teeth's cut and recut chips come on top. */
   const LOAD_FRAC = 0.75;
+  /* Max ramp force when the limit is blank: newtons on a 1/4 in (6.35 mm) tool, scaled by the
+     tool's cross-section (diameter squared). Shop choice, 2026-12-22; no tool maker lists one. */
+  const RAMP_FORCE = 40, RAMP_FORCE_D = 6.35;
+  /* That limit for a tool of diameter D (mm), N. at: newtons at 1/4 in; 0 or less = no limit. */
+  function rampForce(D, at){ return at > 0 && D > 0 ? at * (D / RAMP_FORCE_D) * (D / RAMP_FORCE_D) : Infinity; }
   /* The helix an entry ramp should run on, as shares of the tool diameter: just under the tool
      (less its corner radii) so the hole is as wide as it gets with no post left standing in the
      middle, and no narrower than half the tool where Fusion has to shrink it. */
@@ -192,7 +197,7 @@
   /* Minutes to ramp down depth mm at a given descent rate. */
   function rampMinutes(depth, descentRate) { return pos(depth) && pos(descentRate) ? depth / descentRate : NaN; }
 
-  return { ANGLE_STEP, ANGLE_MAX, ANGLE_MIN, ANGLE_CEIL_DEFAULT, PITCH_MAX_D, RAMP_CHIP_FRAC, LOAD_FRAC, HELIX_D, HELIX_MIN_D,
+  return { ANGLE_STEP, ANGLE_MAX, ANGLE_MIN, ANGLE_CEIL_DEFAULT, PITCH_MAX_D, RAMP_CHIP_FRAC, LOAD_FRAC, RAMP_FORCE, RAMP_FORCE_D, rampForce, HELIX_D, HELIX_MIN_D,
     endShare, endChip, fzForEndChip, helixFor, helixSteps, holeShape, rpmForSpeed,
     maxPitch, minRampChip, evacuationRisk, pitch, descent, diameters, anglesToTry, chooseAngle,
     minChipAtFullFeed, rampFz, capRampFeed, accelFeedCap, machineCompliance, rampMinutes };

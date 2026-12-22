@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.11.1 — 2026-12-22
+
+**Max ramp force** (new limit, under *Ramp*). The most sideways force an entry ramp or a bore may load the tool with, given for a 1/4 in tool and scaled by the tool's cross-section (diameter squared). Blank is 40 N at 1/4 in (90 N at 3/8 in, 10 N at 1/8 in); 0 turns it off. The lower of it and 75% of *Max force* applies.
+
+**Results change** wherever a helix was over it. A 1/4 in 3-flute in 6061 now ramps on a Ø 4.13 mm helix (40 N, a Ø 10.5 mm hole) where v0.11.0 gave Ø 6.03 mm (58 N). The narrower helix puts more of the cut on the end teeth (37% against 26%). A bore can't change its helix, so one over the limit is refused, with the limit named: with a 1/4 in tool that is any hole over about 10.5 mm. Set the limit to 0, or rough the hole as a pocket.
+
+The number is a shop choice, not from a tool maker. Checked by the Node tests and the panel in headless Chrome.
+
 ## v0.11.0 — 2026-12-21
 
 A helix model for entry ramps and bores, built after two ramps welded a 1/4" 3-flute tool in 6061 and the second one snapped it. **Results change for every helical ramp and bore**, most of all in aluminium. Checked by the Node and Python tests and the panel in headless Chrome; the values it gives were written to one Fusion 2707 document by hand, not through Apply.
