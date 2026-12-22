@@ -1157,6 +1157,7 @@ function renderOne(){
       if(ob.runoutTight) act.push("Runout puts the thinnest tooth under the min chip.");
       if(cur && cur.fz < ob.chipMin * 0.995) act.push(tip(`Current chip load ${g(cur.fz,3)} mm, under the ${g(ob.chipMin,3)} mm minimum.`, WHY_THIN));
       if(gm.dia < p.tool.D - 1e-9) act.push(tip("<b>Centre cutting:</b> use a tool under half the hole, or predrill.", `The Ø ${g(gm.dia,3)} mm helix is narrower than the tool. ` + WHY_CENTRE));
+      if(p.bore.through !== true && gm.dia < p.tool.D - 1e-9) act.push(tip(`<b>Chip evacuation:</b> ${p.bore.through === false ? "blind hole" : "hole"} with ${g(gm.dia / 2,2)} mm round the tool. Air or MQL down the hole, a smaller tool, or predrill.`, "The tool fills more than half the hole and the chips can only leave past it. Trapped chips get recut and weld."));
       if(gm.fromPitch) rampL.push(`Use Ramp Angle is off: ${g(p.bore.pitch,3)} mm pitch, left alone.`);
       else if(gm.assumedAngle) assumed.push(`Angle ${g(gm.nominal,2)}°: ${p.bore.useAngle === false ? "Use Ramp Angle is off, pitch unread" : "not read"}. Not written.`);
       else if(!p.bore.angleSrc) assumed.push(p.bore.useAngle === true ? "Angle greyed out in Fusion: not written." : "Use Ramp Angle unconfirmed: angle not written.");

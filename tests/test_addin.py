@@ -428,6 +428,7 @@ class RealFusionDump(unittest.TestCase):
         self.assertAlmostEqual(p['bore']['angle'], 3.0)
         self.assertEqual(p['bore']['angleSrc'], 'plungeAngle')
         self.assertTrue(p['bore']['finishing'])
+        self.assertIsNone(p['bore']['through'])                                # not in the fixture: unknown, not "blind"
         self.assertAlmostEqual(p['bore']['finishStepover'], 0.15)
         self.assertEqual(p['bore']['stock'], 0.0)                              # Stock to Leave is off
         self.assertEqual(p['src'], {'n': 'tool_spindleSpeed', 'vf': 'tool_feedCutting', 'ae': None, 'ap': None})

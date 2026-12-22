@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+**Chip evacuation warning on bores.** A bore whose tool fills more than half the hole, in a hole Fusion does not report as through, now gets the same *Chip evacuation* line a deep ramp does, with the gap round the tool. Checked in headless Chrome, not yet in Fusion.
+
 ## v0.10.0 — 2026-12-21
 
 Machine presets, shorter verdicts with chip load, and a bore model corrected against Fusion. The bore geometry was measured in Fusion 2707; the panel itself was checked in headless Chrome.

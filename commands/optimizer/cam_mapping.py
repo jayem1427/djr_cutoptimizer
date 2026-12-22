@@ -75,7 +75,8 @@ MAX_RAMP_ANGLE = 15.0               # degrees; matches RampPlan.ANGLE_MAX in web
 BORE_NAMES = {'hole': ['auto_holeTopDiameter'], 'angle': ['plungeAngle'], 'useAngle': ['useAngle'],
               'pitch': ['threadPitch'], 'multiPass': ['doMultiplePasses'],
               'passes': ['numberOfStepovers'], 'passStepover': ['stepover'],
-              'finishing': ['doFinishingPasses'], 'finishStepover': ['finishingStepover']}
+              'finishing': ['doFinishingPasses'], 'finishStepover': ['finishingStepover'],
+              'through': ['auto_holeIsThrough']}
 # The "Stock to Leave" checkbox that enables the two values (a boolean parameter).
 STOCK_FLAG = ['useStockToLeave']
 PASSES = ('rough', 'wall', 'floor')
@@ -368,7 +369,8 @@ def _bore_payload(op_name, strategy, label, card, tool, op, op_params, material,
                     'multiPass': multi, 'passes': passes if multi and passes and passes >= 1 else 1,
                     'passStepover': read_value(op_params, BORE_NAMES['passStepover'], 'len') if multi else None,
                     'finishing': finishing, 'finishStepover': read_value(op_params, BORE_NAMES['finishStepover'], 'len') if finishing else None,
-                    'stock': stock if stock and stock > 0 else 0.0}}
+                    'stock': stock if stock and stock > 0 else 0.0,
+                    'through': _flag(op_params, BORE_NAMES['through'])}}
     said = flutes_in_description(card['description'])
     if said is not None and z is not None and said != z:
         out['fluteMismatch'] = {'stored': z, 'described': said}
