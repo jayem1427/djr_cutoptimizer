@@ -19,6 +19,10 @@ A helix model for entry ramps and bores, built after two ramps welded a 1/4" 3-f
 
 **Apply.** `rampDia` and `rampMinDia` replace `widenRamp` in the apply item. The minimum is written before a narrower helix and after a wider one, and a minimum above the helix, or a helix over 4 × Ø, is refused. The tool's corner radius (`tool_cornerRadius`) is read.
 
+**A ramp the model leaves alone keeps its chip.** When Apply changes the spindle speed and no ramp fits, the ramp's own spindle speed is held where it was, or, on an operation with no ramp spindle speed, its feed is scaled with the new rpm. Before, a faster spindle thinned the chip of the ramp that was left behind. An operation with no ramp spindle speed gets a ramp fed for the cutting rpm and a line saying it runs over the max ramp speed.
+
+**Bores this model refuses.** A bore wider than about 3 × the tool can't feed its end teeth inside the half-diameter-per-lap cap, and a small tool may need more than the 5° ceiling (a 1/8" 2-flute needs 9.1°): the verdict says which, and what to change.
+
 **Not covered.** Whether chips get out of a deep hole, the coating (TiAlN and AlTiN weld aluminium), a worn edge, and whether coolant reaches the cut. No tool maker publishes a dry ramp recipe; these rules are their flood-coolant numbers with margin, and two failures are the only shop data behind them.
 
 **Chip evacuation warning on bores.** A bore whose tool fills more than half the hole, in a hole Fusion does not report as through, now gets the same *Chip evacuation* line a deep ramp does, with the gap round the tool. Checked in headless Chrome, not yet in Fusion.

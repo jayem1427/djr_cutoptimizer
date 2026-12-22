@@ -998,6 +998,7 @@ class ApplySafety(unittest.TestCase):
         bad = [({'rampDia': 5, 'rampMinDia': 5.5}, dia_src),          # minimum above the helix
                ({'rampMinDia': 6}, dia_src),                          # minimum above the helix Fusion holds
                ({'rampDia': 40}, dia_src),                            # over 4 x D: a typo
+               ({'rampDia': 3.18}, dia_src),                          # under the minimum Fusion holds (4)
                ({'rampDia': 0}, dia_src),
                ({'rampDia': 5.7, 'rampMinDia': 3}, {'dia': None, 'minDia': None})]   # Fusion has the fields switched off
         for it, ds in bad:

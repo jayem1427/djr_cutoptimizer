@@ -706,7 +706,7 @@ function helixPlan(p, wide){
   const want = RampPlan.helixFor(p.tool.D, p.tool.cornerR), dia = p.ramp.dia, md = p.ramp.minDia, tol = 0.011;
   if(!want) return null;
   /* wide: a narrower helix the load limits forced (RampPlan.helixSteps). */
-  if(wide > 0 && wide < want.dia - tol) return { dia: Math.abs(dia - wide) <= tol ? null : wide, minDia: Math.abs(md - want.minDia) <= tol ? null : want.minDia };
+  if(wide > 0 && wide < want.dia - tol) return { dia: Math.abs(dia - wide) <= tol ? null : wide, minDia: md <= Math.min(want.minDia, wide) + 1e-9 && md >= want.minDia - tol ? null : Math.min(want.minDia, wide) };
   const diaOk = typeof dia === "number" && dia <= want.dia + tol && dia >= want.minDia - tol;
   const mdOk = typeof md === "number" && md >= want.minDia - tol && md <= (diaOk ? dia : want.dia) + 1e-9;
   return diaOk && mdOk ? null : { dia: diaOk ? null : want.dia, minDia: mdOk ? null : want.minDia };
@@ -735,7 +735,7 @@ function rampAt(t, Lo, dias, angle, slowOk){
   let out = null;
   const endFz = RampPlan.fzForEndChip(Lo.endMin, angle), need = Math.max(Lo.rampChip0 || 0, endFz), floor = need + (Lo.tir || 0);
   const endWhy = `at ${g(angle,2)}° the end teeth need ${g(need,3)} mm per tooth to take their ${um(Lo.endMin)} µm chip`;
-  if(endFz > (Lo.rampChip0 || 0) && floor > Lo.hexMax + 1e-9) return { skip: `${endWhy}, over the max chip (${g(Lo.hexMax,3)} mm)` };
+  if(endFz > (Lo.rampChip0 || 0) && floor > Lo.hexMax - (Lo.tir || 0) + 1e-9) return { skip: `${endWhy}, over the max chip (${g(Lo.hexMax,3)} mm)` };
   for(const dia of dias){
     const pitch = RampPlan.pitch(dia, angle);
     if(pitch > RampPlan.maxPitch(t.D) + 1e-9) return { skip: `one lap of the helix would cut ${g(pitch,2)} mm deep, over half the tool diameter` };
@@ -759,10 +759,10 @@ function rampAt(t, Lo, dias, angle, slowOk){
 /* When even the max chip can't feed the end teeth at the steepest angle allowed: the reason, with
    the angle that would. "" otherwise. top = the steepest (real) helix angle tried. */
 function steeperHint(Lo, top){
-  const fzTop = Lo.hexMax - (Lo.tir || 0);
+  const fzTop = Lo.hexMax - 2 * (Lo.tir || 0);
   if(!(Lo.endMin > 0) || !(fzTop > 0) || Lo.endMin >= fzTop) return "";
   const need = Math.asin(Lo.endMin / fzTop) * 180 / Math.PI;
-  return need > top + 1e-6 ? `the end teeth need a helix of ${g(Math.ceil(need * 10) / 10,2)}° or steeper to take their ${um(Lo.endMin)} µm chip inside the max chip (${g(Lo.hexMax,3)} mm), and the angle stops at ${g(top,2)}°. Raise Max ramp angle (tool makers quote up to 10° for non-ferrous), or use a larger tool or a drill` : "";
+  return need > top + 1e-6 ? `the end teeth need a helix of ${g(Math.ceil(need * 10) / 10,2)}° or steeper to take their ${um(Lo.endMin)} µm chip inside the max chip (${g(Lo.hexMax,3)} mm${Lo.tir > 0 ? `, less ${g(Lo.tir,2)} mm of runout each way` : ""}), and the angle stops at ${g(top,2)}°. Raise Max ramp angle (tool makers quote up to 10° for non-ferrous), or use a larger tool or a drill` : "";
 }
 /* The limits a helix (an entry ramp or a bore) is optimized inside: RampPlan.LOAD_FRAC of the
    force, torque and power limits, the max ramp speed, the min ramp chip, the min end-tooth chip,
@@ -792,7 +792,8 @@ function rampCut(p, L, best, keep){
   const first = rampCutAt(p, L, best, keep);
   if(keep || !first || !first.skip || !helixPlan(p, 1e-9)) return first;
   /* The full helix doesn't fit the load limits at an angle that feeds the end teeth: go narrower. */
-  for(const d of RampPlan.helixSteps(p.tool.D, p.tool.cornerR).slice(1)){
+  const tried = rampGeom(p, false).dia;
+  for(const d of RampPlan.helixSteps(p.tool.D, p.tool.cornerR).slice(1).filter(d => d < tried - 0.011)){
     const r = rampCutAt(p, L, best, false, d);
     if(r && !r.skip){ r.narrowed = true; return r; }
   }
@@ -807,6 +808,7 @@ function rampCutAt(p, L, best, keep, wide){
   const ownRpm = !!p.rampSrc.n, rl = rampLimits(p, ownRpm ? L : Object.assign({}, L, { rampVc: 0 }), best.n);
   if(rl.skip) return rl;
   const { t, Lo, chipMin, runoutTight } = rl;
+  const hr0 = helixRules(p, L), noRpm = !ownRpm && hr0.vc > 0 && best.n > hr0.nCap + 0.5 ? hr0.vc : 0;
   const canAngle = !!(p.rampSrc.angle && !gm.assumedAngle);
   let skip = null;
   const pick = RampPlan.chooseAngle(gm.angle, canAngle ? Lo.angleCeil : null, a => {
@@ -820,7 +822,7 @@ function rampCutAt(p, L, best, keep, wide){
   const chip = RampPlan.rampFz(pick.vf, n, t.z);
   return { vf: pick.vf, n, edge: r.edge, pitch: r.pitch, gm, dia: r.dia, angle: pick.angle, chipMin, runoutTight, chip,
     endMin: Lo.endMin, endChip: RampPlan.endChip(chip - (Lo.tir || 0), pick.angle), share: RampPlan.endShare(t.D, r.dia),
-    helix: gm.planned, slowed: n < best.n - 0.5, speedCapped: Lo.speedCapped, vc: Lo.rampVc, hole: r.dia + t.D,
+    helix: gm.planned, slowed: n < best.n - 0.5, speedCapped: Lo.speedCapped && Math.abs(n - Lo.nmax) < 1, noRpm, vc: Lo.rampVc, hole: r.dia + t.D,
     angleChanged: Math.abs(pick.angle - gm.angle) > 1e-6, descent: pick.descent,
     bindLabel: lifted ? "the min chip (above the cutting feed)" : capped ? "the cutting feed" : r.accel ? "max acceleration round the helix" : limitName(r.edge.bind, Lo) };
 }
@@ -907,7 +909,8 @@ function optimizeBore(p, L){
   if(!pick){
     const why = String(skip || "no feed fits your limits").replace(/ A stepdown of .*$/, "").replace(/\.$/, "");
     return { ok:false, plain:true, reason:`No bore feed fits at ${canAngle ? "any angle up to your Max ramp angle" : g(gm.nominal || gm.angle,2) + "°"}: ${why}.` +
-      (canAngle ? " Relax the binding limit." : " A shallower angle in Fusion, or a relaxed limit, would help.") };
+      (/one lap of the helix/.test(why) && Lo.endMin > 0 ? " The hole is too wide for this tool to bore in one helix and still feed its end teeth: rough it as a pocket or 2D adaptive with a helical entry, then finish the wall."
+        : canAngle ? " Relax the binding limit." : " Turn on Use Ramp Angle in Fusion so the angle can be set, or relax the limit named.") };
   }
   const r = pick.result.raw, b = Object.assign({}, r.edge);
   b.vf = pick.vf; b.ae = D; b.ap = r.pitch; b.pitch = r.pitch; b.angle = pick.angle; b.descent = pick.descent;
@@ -1267,11 +1270,12 @@ function renderOne(){
       if(rp.runoutTight) act.push("Runout puts the thinnest tooth under the min ramp chip.");
       const ev = RampPlan.evacuationRisk(geo.ap, rp.gm.minDia || rp.gm.dia, p.tool.D);
       if(ev && ev.includes("deep")) act.push(tip(`<b>Deep ramp:</b> ${g(geo.ap,2)} mm in one go, over the tool’s diameter. Use Multiple Depths of ${g(p.tool.D,2)} mm or less, with air on the hole.`, "Tool makers list full-width cuts at up to one tool diameter deep. Deeper, the chips of a buried tool get recut and weld."));
+      if(rp.noRpm) act.push(tip(`<b>Ramp runs at the cutting speed</b>, over the ${f(rp.noRpm,0)} m/min max ramp speed: this operation has no ramp spindle speed to write.`, "The ramp feed is worked out for the cutting rpm, so the chips are right, but the buried tool runs hotter. Keep air or mist on the ramp, or lower the spindle speed for the whole operation."));
       if(rp.gm.minDia && rp.dia === rp.gm.minDia) rampL.push(`Checked at Fusion’s Ø ${g(rp.gm.minDia,3)} mm minimum helix.`);
       if(cr && cr.descent > 0 && rp.descent > cr.descent * 1.05) rampL.push(`Descends ${f(rp.descent / cr.descent, 1)}× faster.`);
       if(as.length) assumed.push(`Ramp ${as.join(", ")}`);
       assumed.push(tip("Centre-cutting tool, sharp edge, air or mist on the ramp", "The helix runs just under the tool, so the end teeth cut to the centre. The end-tooth chip minimum is for a new uncoated, ZrN or DLC edge; a worn edge or a TiAlN/AlTiN coating welds aluminium sooner. Nothing here replaces air or mist reaching the cut."));
-    } else if(rp && rp.skip) act.push(tip(`<b>Ramp left as it is:</b> ${esc(rp.skip)}.`, "No helix fits every limit, so nothing is written for the ramp. Raise the limit named, use a smaller tool, or predrill the entry."));
+    } else if(rp && rp.skip) act.push(tip(`<b>Ramp left as it is:</b> ${esc(rp.skip)}.`, "No helix fits every limit, so the ramp keeps its helix, angle and chip. Raise the limit named, use a smaller tool, or predrill the entry."));
     const hx = helixFor(p, L);
     if(hx.assumed) assumed.push(tip(`Helix ${g(hx.helix,3)}°`, "It moves the force peak and the force rise. Enter the real angle on the card."));
     if(stickoutFor(p).assumed && dl) assumed.push(tip(`Stickout ${g(stickoutFor(p).so,3)} mm`, "It sets the deflection. Enter the real one on the card."));
@@ -1372,6 +1376,14 @@ function pending(p, o){
 }
 /* Ops the Apply button acts on: anything that differs from Fusion, with or without the helix change. */
 function applyTargets(){ return optimizedOps().filter(p => pending(p) || pending(p, { helix:false })); }
+/* A ramp the model leaves alone must keep the chip it has when Apply changes the spindle speed:
+   hold its rpm where there is a ramp spindle speed to write, else scale its feed with the rpm. */
+function heldRamp(p, b){
+  const r = p.ramp || {}, src = p.rampSrc || {};
+  if(!(r.vf > 0) || !src.vf || !(p.op.n > 0) || Math.abs(b.n - p.op.n) <= 0.5) return {};
+  const n0 = r.n > 0 ? r.n : p.op.n;
+  return src.n ? { rampN: n0 } : { rampVf: r.vf * b.n / n0 };
+}
 /* o: { keepStock, helix } from the confirm box; helix false keeps the ramp helix Fusion holds. */
 function applyItem(p, o){
   o = o || {};
@@ -1382,6 +1394,7 @@ function applyItem(p, o){
   else if(hp && ps === "rough" && rp && rp.vf > 0){ if(hp.dia !== null) it.rampDia = hp.dia; if(hp.minDia !== null) it.rampMinDia = hp.minDia; }
   if(ps === "rough" && rp && rp.vf > 0){ it.rampVf = rp.vf; if(p.rampSrc && p.rampSrc.n) it.rampN = rp.n;
     if(rp.angleChanged && p.rampSrc && p.rampSrc.angle) it.rampAngle = rp.angle; }
+  else if(ps === "rough" && p.kind !== "bore"){ const h = heldRamp(p, b); if(h.rampN) it.rampN = h.rampN; if(h.rampVf) it.rampVf = h.rampVf; }
   if(p.kind === "bore"){
     const ob = results[opKey(p)].opt.bore;
     if(ob && ob.angleChanged && ob.canAngle) it.boreAngle = ob.nominal;
@@ -1447,8 +1460,8 @@ function confirmHtml(){
       anyHelix = true;
       const from = `${hp.dia !== null ? `Ø ${mmTxt(p.ramp.dia)} → ${mmTxt(hp.dia)} mm` : `Ø ${mmTxt(p.ramp.dia)} mm`}${hp.minDia !== null ? `, minimum Ø ${mmTxt(p.ramp.minDia)} → ${mmTxt(hp.minDia)} mm` : ""}`;
       if(it.rampDia !== undefined || it.rampMinDia !== undefined) lines.push(`<div class="ln">Ramp helix ${from}; ramp feed ${f(Math.floor(it.rampVf), 0)} mm/min${it.rampN !== undefined ? ` at ${f(Math.floor(it.rampN), 0)} rpm` : ""}.</div>`);
-      else if(!confirmOpts.helix) lines.push(`<div class="ln w">Ramp helix stays Ø ${mmTxt(p.ramp.dia)} mm (minimum Ø ${mmTxt(p.ramp.minDia)} mm)${it.rampVf !== undefined ? `; ramp feed ${f(Math.floor(it.rampVf), 0)} mm/min for it` : "; no ramp feed fits it, so the ramp is left as it is"}.</div>`);
-      else lines.push(`<div class="ln w">Ramp helix can’t be set here: no ramp feed fits it.</div>`);
+      else if(!confirmOpts.helix) lines.push(`<div class="ln w">Ramp helix stays Ø ${mmTxt(p.ramp.dia)} mm (minimum Ø ${mmTxt(p.ramp.minDia)} mm)${it.rampVf !== undefined ? `; ramp feed ${f(Math.floor(it.rampVf), 0)} mm/min for it` : "; no ramp feed fits it, so the ramp keeps the chip it has"}.</div>`);
+      else lines.push(`<div class="ln w">Ramp helix can’t be set here: no ramp feed fits it. The ramp keeps the chip it has${it.rampN !== undefined ? ` (ramp spindle held at ${f(Math.floor(it.rampN), 0)} rpm)` : it.rampVf !== undefined ? ` (ramp feed ${f(Math.floor(it.rampVf), 0)} mm/min for the new spindle speed)` : ""}.</div>`);
     }
     if(lines.length) rows.push(`<div class="opn">${esc(p.operation)}${sent[k] ? "" : " <span>· nothing to write</span>"}</div>` + lines.join(""));
   });

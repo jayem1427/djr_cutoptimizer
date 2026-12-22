@@ -498,6 +498,10 @@ def plan_writes(src: dict, item: dict, clearance: float, stock_src: Optional[dic
         if md is not None and helix_after is not None and md > helix_after + 1e-9:
             raise ValueError(f'The minimum ramp diameter ({_fmt(md)} mm) may not be above the helix diameter '
                              f'({_fmt(helix_after)} mm).')
+        min_after = md if md is not None else _num(ramp.get('minDia'))
+        if md is None and dia is not None and min_after is not None and dia < min_after - 1e-9:
+            raise ValueError(f'The ramp helix diameter ({_fmt(dia)} mm) may not be under the minimum ramp '
+                             f'diameter ({_fmt(min_after)} mm).')
         if (dia is not None and not ramp_dia_src.get('dia')) or (md is not None and not ramp_dia_src.get('minDia')):
             raise ValueError('Couldn’t find this operation’s ramp helix diameter parameters (or Fusion has '
                              'them switched off), so the helix can’t be set. Untick the helix box and apply again.')

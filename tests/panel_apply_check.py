@@ -155,6 +155,28 @@ def main():
         rp = page.evaluate('(() => { const r = results[opKey(ops[idx])].ramp; return { n: r.n, vf: r.vf, angle: r.angle, end: r.endChip, chip: r.chip, peak: r.edge.peak, dia: r.dia }; })()')
         check('ramp: end chip >= 4 um, angle <= 5 deg, rpm at the 244 m/min cap, load within 75 % of the force limit',
               rp['end'] >= 0.004 - 1e-9 and rp['angle'] <= 5 and abs(rp['n'] - 12231) <= 1 and rp['peak'] <= 100 * 0.75 + 0.05, rp)
+        # an op with no ramp spindle speed to write: the feed must feed the end teeth at the cutting rpm
+        nr = page.evaluate("""(() => { const p = JSON.parse(JSON.stringify(ops[idx])); p.rampSrc.n = null;
+            const L = readLimits(), b = results[opKey(ops[idx])].opt.best, r = rampCut(p, L, b);
+            return r.skip ? { skip: r.skip } : { n: r.n, bn: b.n, end: RampPlan.endChip(RampPlan.rampFz(r.vf, b.n, toolOf(p, L).z), r.angle), noRpm: r.noRpm }; })()""")
+        check('no ramp rpm parameter: the ramp is fed for the cutting rpm, or refused', 'skip' in nr or (nr['n'] == nr['bn'] and nr['end'] >= 0.004 - 1e-9 and nr['noRpm'] == 244), nr)
+        # a refused ramp keeps its chip when the spindle speed changes
+        held = page.evaluate("""(() => { const p = ops[idx], b = { n: p.op.n * 1.5 };
+            const q = JSON.parse(JSON.stringify(p)); q.rampSrc.n = null;
+            return { own: heldRamp(p, b), scaled: heldRamp(q, b), vf: p.ramp.vf, n: p.ramp.n }; })()""")
+        check('a ramp left alone holds its rpm, or scales its feed with the new rpm',
+              held['own'] == {'rampN': held['n']} and abs(held['scaled'].get('rampVf', 0) - held['vf'] * 1.5) < 1e-6, held)
+        # force-bound: the helix stays inside 75 % of the force limit, going narrower if it must
+        page.fill('#Fmax', '60')
+        page.press('#Fmax', 'Tab')
+        page.wait_for_timeout(1200)
+        fb = page.evaluate('(() => { const r = results[opKey(ops[idx])].ramp || {}; return { skip: r.skip, peak: r.edge && r.edge.peak, dia: r.dia, narrowed: !!r.narrowed, end: r.endChip }; })()')
+        print('--- Fmax 60 ramp', fb)
+        check('Fmax 60: a narrower helix carries the ramp inside 75 % of the force limit',
+              not fb['skip'] and fb['peak'] <= 45.05 and fb['narrowed'] and fb['dia'] < 6.0 and fb['end'] >= 0.004 - 1e-9, fb)
+        page.fill('#Fmax', '100')
+        page.press('#Fmax', 'Tab')
+        page.wait_for_timeout(1200)
         page.click('#apply')
         t = box()
         print('--- confirm (Rough)\n' + t)
