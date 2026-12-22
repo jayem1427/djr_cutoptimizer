@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.11.3 — 2026-12-22
+
+**The ramp angle follows the end teeth.** With *Max ramp angle* blank, the ceiling is still the material's (5° in wrought aluminium), but a tool whose max chip can't feed the end teeth at that angle now gets the angle it needs, one 0.25° step spare, up to 10°. A 1/8 in 2-flute in 6061 needs 9.1°: its bores and ramps were refused in v0.11.0 and now come out at 9.5° (about 20 N). A number typed in *Max ramp angle* is never exceeded. **Results change** only for tools that were refused before; a 1/4 in tool needs 4.5° and stays at 5°. Checked by the Node tests and the panel in headless Chrome.
+
 ## v0.11.2 — 2026-12-22
 
 *Max ramp force* is removed again: results are the same as v0.11.0. A flat force cap pushed every ramp onto the narrowest helix, which puts more of the cut on the end teeth, and refused bores over about 1.7 × the tool. Force was not what welded the ramps this model was built after.

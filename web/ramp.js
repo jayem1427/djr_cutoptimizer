@@ -25,6 +25,18 @@
   /* Max ramp angle when the limit is blank and the material gives none: tool makers quote 1 to 3
      degrees for ferrous work (3 to 10 for non-ferrous, which the material table carries). */
   const ANGLE_CEIL_DEFAULT = 3;
+  /* Steepest angle a blank Max ramp angle may reach when the end teeth need more than the
+     material's value (tool makers quote 3 to 10 deg for non-ferrous). */
+  const ANGLE_NEED_MAX = 10;
+  /* The angle ceiling with Max ramp angle blank: the material's value (base), raised as far as the
+     end teeth need to take endMin inside the thickest feed per tooth allowed (fzTop, mm), one
+     step spare, never past ANGLE_NEED_MAX. */
+  function angleCeilFor(base, endMin, fzTop){
+    if(!(endMin > 0) || !(fzTop > 0) || endMin >= fzTop) return base;
+    const need = Math.asin(endMin / fzTop) * 180 / Math.PI;
+    if(need <= base) return base;
+    return Math.max(base, Math.min(ANGLE_NEED_MAX, Math.ceil(need / ANGLE_STEP) * ANGLE_STEP + ANGLE_STEP));
+  }
   /* Deepest slot one lap of the helix may cut, as a share of the tool diameter: the chips of a
      full-width slot have to climb out of a closed hole. */
   const PITCH_MAX_D = 0.5;
@@ -192,7 +204,7 @@
   /* Minutes to ramp down depth mm at a given descent rate. */
   function rampMinutes(depth, descentRate) { return pos(depth) && pos(descentRate) ? depth / descentRate : NaN; }
 
-  return { ANGLE_STEP, ANGLE_MAX, ANGLE_MIN, ANGLE_CEIL_DEFAULT, PITCH_MAX_D, RAMP_CHIP_FRAC, LOAD_FRAC, HELIX_D, HELIX_MIN_D,
+  return { ANGLE_STEP, ANGLE_MAX, ANGLE_MIN, ANGLE_CEIL_DEFAULT, ANGLE_NEED_MAX, angleCeilFor, PITCH_MAX_D, RAMP_CHIP_FRAC, LOAD_FRAC, HELIX_D, HELIX_MIN_D,
     endShare, endChip, fzForEndChip, helixFor, helixSteps, holeShape, rpmForSpeed,
     maxPitch, minRampChip, evacuationRisk, pitch, descent, diameters, anglesToTry, chooseAngle,
     minChipAtFullFeed, rampFz, capRampFeed, accelFeedCap, machineCompliance, rampMinutes };

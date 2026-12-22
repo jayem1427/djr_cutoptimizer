@@ -155,6 +155,11 @@ def main():
         rp = page.evaluate('(() => { const r = results[opKey(ops[idx])].ramp; return { n: r.n, vf: r.vf, angle: r.angle, end: r.endChip, chip: r.chip, peak: r.edge.peak, dia: r.dia }; })()')
         check('ramp: end chip >= 4 um, angle <= 5 deg, rpm at the 244 m/min cap, load within 75 % of the force limit',
               rp['end'] >= 0.004 - 1e-9 and rp['angle'] <= 5 and abs(rp['n'] - 12231) <= 1 and rp['peak'] <= 100 * 0.75 + 0.05, rp)
+        # blank Max ramp angle: the material's 5 deg, raised for a small tool's end teeth; a typed one is a hard stop
+        ac = page.evaluate("""(() => { const q = JSON.parse(JSON.stringify(ops[idx])); q.tool.D = 3.175; const L = readLimits();
+            const c = o => (rampLimits(o.p, o.L).Lo || {}).angleCeil;
+            return { quarter: c({ p: ops[idx], L }), eighth: c({ p: q, L }), typed: c({ p: q, L: Object.assign({}, L, { rampMax: 5 }) }) }; })()""")
+        check('angle ceiling: 5 deg for the 1/4 in, 9.5 for a 1/8 in, 5 when typed', ac == {'quarter': 5, 'eighth': 9.5, 'typed': 5}, ac)
         # an op with no ramp spindle speed to write: the feed must feed the end teeth at the cutting rpm
         nr = page.evaluate("""(() => { const p = JSON.parse(JSON.stringify(ops[idx])); p.rampSrc.n = null;
             const L = readLimits(), b = results[opKey(ops[idx])].opt.best, r = rampCut(p, L, b);

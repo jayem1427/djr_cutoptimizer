@@ -208,3 +208,15 @@ test("helix to write: just under the tool less its corner radii, no post", () =>
   assert.equal(R.rpmForSpeed("", 6.35), Infinity);
   assert.equal(R.anglesToTry(2, "", 5).at(-1), 5);                        // the material's ceiling when the limit is blank
 });
+
+test("blank angle ceiling follows what the end teeth need, up to 10 deg", () => {
+  // 1/4 in in 6061: max chip 0.0508 needs 4.5 deg, inside the material's 5
+  assert.equal(R.angleCeilFor(5, 0.004, 0.0508), 5);
+  // 1/8 in: max chip 0.0254 needs 9.1 deg -> 9.25 + one step
+  assert.equal(R.angleCeilFor(5, 0.004, 0.0254), 9.5);
+  // 2 mm tool: needs 14.5 deg, stops at 10
+  assert.equal(R.angleCeilFor(5, 0.004, 0.016), 10);
+  // rule off, or no feed can reach it: the material's value
+  assert.equal(R.angleCeilFor(3, 0, 0.05), 3);
+  assert.equal(R.angleCeilFor(3, 0.004, 0.003), 3);
+});
