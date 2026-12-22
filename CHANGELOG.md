@@ -1,6 +1,25 @@
 # Changelog
 
-## Unreleased
+## v0.11.0 — 2026-12-21
+
+A helix model for entry ramps and bores, built after two ramps welded a 1/4" 3-flute tool in 6061 and the second one snapped it. **Results change for every helical ramp and bore**, most of all in aluminium. Checked by the Node and Python tests and the panel in headless Chrome; the values it gives were written to one Fusion 2707 document by hand, not through Apply.
+
+**What was wrong.** Both ramps passed the old model. It treated a helix as a slot one lap deep and checked the side teeth's chip only. On a helix the end teeth cut too, and each takes a chip only as thick as the tool goes down between two teeth: 0.8 µm on the first ramp (2°, 0.021 mm per tooth) and 1.7 µm on the second (3°, 0.033 mm), under what a carbide edge can cut. They ploughed. The helix was Ø15 for a Ø6.35 tool, which leaves a post and buries the tool in a ring slot its own width, at 479 m/min, twice the speed tool makers list for a ramp.
+
+**Four new rules (see *Helix model* in the README for the sources).**
+
+- **Min end-tooth chip** (new limit; 0.004 mm in aluminium and copper when blank, off for other materials). The feed per tooth must reach it at the angle tried, so shallow, slow ramps are no longer feasible in aluminium.
+- **Max ramp speed** (new limit; 244 m/min in aluminium when blank). An entry ramp gets its own ramp spindle speed (12,231 rpm on a 1/4" tool) and a bore runs at it throughout. Apply writes `tool_rampSpindleSpeed`; **check that your post writes an S word for the ramp**, or the ramp runs at the cutting rpm with half the chip.
+- **75% of the force, torque and power limits** on any helix, since the force model does not see the end teeth.
+- **The helix itself.** For an entry ramp the panel now picks the diameter: 0.95 × (Ø − 2 × corner radius), with the minimum at half the tool, and Apply writes `helicalRampDiameter` and `minimumRampDiameter`. The confirm box lists the change with a ticked *Set the ramp helix just under the tool*; untick it to keep yours. If your limits can't carry that helix at an angle that feeds the end teeth, narrower ones are tried. This replaces *Widen the ramp helix*, which went the other way (2 × Ø) and is gone.
+
+**Other changes to results.** *Max ramp angle* blank means the material's value: 5° in wrought aluminium (was 3°), 3° otherwise. *Min ramp chip* blank is 65% of the max chip (was 50%). The ramp feed is worked out at the ramp's own spindle speed.
+
+**The verdict says what is wrong with the ramp you have:** end teeth ploughing (with the chip in µm), a helix that leaves a post or a thin pin, a ramp over the max ramp speed, a ramp deeper than the tool is wide. A ramp no helix fits is left alone and listed under *Act on this* with the limit that stops it. The *Centre cutting* warnings are gone: the model now puts the helix under the tool on purpose and says under *Assumed* that it needs a centre-cutting, sharp tool with air or mist on the cut.
+
+**Apply.** `rampDia` and `rampMinDia` replace `widenRamp` in the apply item. The minimum is written before a narrower helix and after a wider one, and a minimum above the helix, or a helix over 4 × Ø, is refused. The tool's corner radius (`tool_cornerRadius`) is read.
+
+**Not covered.** Whether chips get out of a deep hole, the coating (TiAlN and AlTiN weld aluminium), a worn edge, and whether coolant reaches the cut. No tool maker publishes a dry ramp recipe; these rules are their flood-coolant numbers with margin, and two failures are the only shop data behind them.
 
 **Chip evacuation warning on bores.** A bore whose tool fills more than half the hole, in a hole Fusion does not report as through, now gets the same *Chip evacuation* line a deep ramp does, with the gap round the tool. Checked in headless Chrome, not yet in Fusion.
 

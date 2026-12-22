@@ -26,8 +26,7 @@ ROUGH = {'tool_spindleSpeed': ('18000 rpm', 18000.0, True), 'tool_feedCutting': 
          'doMultipleDepths': ('true', True, True),
          'tool_feedRamp': ('tool_feedPlunge', 250.0, True), 'tool_rampSpindleSpeed': ('18000 rpm', 18000.0, True),
          'rampAngle': ('2deg', 2.0, True), 'rampType': ("'helix'", 'helix', True),
-         'helicalRampDiameter': ('Math.max((tool_diameter - 2 * tool_cornerRadius) * 0.95, tool_diameter * 0.25)', 0.60325, True),
-         'minimumRampDiameter': ('4 mm', 0.4, True),
+         'helicalRampDiameter': ('15 mm', 1.5, True), 'minimumRampDiameter': ('12 mm', 1.2, True),
          'useStockToLeave': ('true', True, True), 'stockToLeave': ('0.25 mm', 0.025, True),
          'verticalStockToLeave': ('0 mm', 0.0, True)}
 FINISH = {'tool_spindleSpeed': ('18000 rpm', 18000.0, True), 'tool_feedCutting': ('1500 mm/min', 1500.0, True),
@@ -53,7 +52,7 @@ BORE = {'tool_spindleSpeed': ('18000', 18000.0, True), 'tool_feedCutting': ('900
         'tool_feedRamp': ('tool_feedPlunge', 250.0, True), 'auto_holeTopDiameter': ('12.', 12.0, False),
         'useAngle': ('true', True, True), 'plungeAngle': ('2deg', 2.0, True),
         'doFinishingPasses': ('true', True, True), 'finishingStepover': ('0.15mm', 0.015, True),
-        'threadPitch': ('1', 0.1, False),
+        'threadPitch': ('1.6', 0.16, False),
         'useStockToLeave': ('false', False, True), 'stockToLeave': ('0.1mm', 0.0, False)}
 BORE_OPS = [dict(cam_mapping.build_payload('bore', BORE, BORE_TOOL, op_name='Bore angle', material='Aluminium (wrought)'),
                  setup='Setup1', id='b#1', preset=None),
@@ -143,22 +142,37 @@ def main():
         # --- card: flute mismatch chip (library 1, description says 3)
         check('card shows the flute mismatch chip', page.is_visible('#flchip'), page.inner_text('#opmeta'))
 
-        # --- one op, rough: linked ramp feed named, widen offered unchecked
+        # --- one op, rough: the helix model's verdict, linked ramp feed named, helix box ticked
+        page.fill('#Fmax', '100')
+        page.press('#Fmax', 'Tab')
+        page.wait_for_timeout(1200)
+        v = page.inner_text('#verdict')
+        print('--- verdict (Rough)\n' + v)
+        check('verdict flags the trench round a post', 'trench its own width' in v and '8.65' in v, v)
+        check('verdict moves the helix under the tool', 'Ø 15 → Ø 6.03 mm' in v and 'no post' in v, v)
+        check('verdict shows the end-tooth chip at or over its minimum', 'End teeth' in v and '(min 4.0)' in v, v)
+        check('verdict slows the ramp spindle to the max ramp speed', 'Ramp spindle' in v and '244 m/min' in v, v)
+        rp = page.evaluate('(() => { const r = results[opKey(ops[idx])].ramp; return { n: r.n, vf: r.vf, angle: r.angle, end: r.endChip, chip: r.chip, peak: r.edge.peak, dia: r.dia }; })()')
+        check('ramp: end chip >= 4 um, angle <= 5 deg, rpm at the 244 m/min cap, load within 75 % of the force limit',
+              rp['end'] >= 0.004 - 1e-9 and rp['angle'] <= 5 and abs(rp['n'] - 12231) <= 1 and rp['peak'] <= 100 * 0.75 + 0.05, rp)
         page.click('#apply')
         t = box()
         print('--- confirm (Rough)\n' + t)
         check('confirm names the linked ramp feed', 'Ramp feed is linked to tool_feedPlunge and will become a fixed number' in t, t)
-        check('widen box is offered, unchecked', page.is_visible('#widenChk') and not page.is_checked('#widenChk'))
+        check('helix box is offered, ticked', page.is_visible('#helixChk') and page.is_checked('#helixChk'))
+        check('confirm names the new diameters', '15 → 6.03' in t and '12 → 3.18' in t, t)
         page.wait_for_timeout(4500)
         check('a confirm with content does not time out', page.inner_text('#apply').startswith('Confirm'))
-        page.check('#widenChk')
+        page.uncheck('#helixChk')
         t = box()
-        print('--- confirm, widen ticked\n' + t)
-        check('widen names the new diameters', '12.7' in t and '7.938' in t, t)
+        print('--- confirm, helix unticked\n' + t)
+        check('unticked: the helix stays and says so', 'Ramp helix stays Ø 15 mm' in t, t)
+        page.check('#helixChk')
         page.click('#apply')
         page.wait_for_timeout(600)
         item = calls('apply')[-1]['items'][0]
-        check('apply item carries widenRamp and a ramp feed', item.get('widenRamp') is True and item.get('rampVf', 0) > 0, item)
+        check('apply item carries the helix diameters, a ramp feed and the ramp rpm',
+              item.get('rampDia') == 6.03 and item.get('rampMinDia') == 3.18 and item.get('rampVf', 0) > 0 and abs(item.get('rampN', 0) - 12231) <= 1, item)
         check('apply item id is the unique id', item['id'] == 'Setup1␟Rough␟#1', item['id'])
         t = box()
         print('--- report\n' + t)
@@ -201,7 +215,7 @@ def main():
         items = {i['id']: i for i in calls('apply')[-1]['items']}
         check('keep stock to leave is sent for the ticked op only',
               items.get('Setup1␟Finish␟#2', {}).get('keepStock') is True and 'keepStock' not in items.get('Setup1␟Finish␟#3', {}), items)
-        check('no item was sent with widenRamp unasked', not any(i.get('widenRamp') for i in items.values()))
+        check('finish ops carry no helix diameters', not any('rampDia' in i for k, i in items.items() if 'Finish' in k), items)
 
         # --- single depth: message, and the typed depth is remembered and never written
         page.click('#tabOne')
@@ -249,11 +263,18 @@ def bore_checks(pw):
     check('bore: no pass picker', not page.is_visible('#passrow'))
     check('bore: keep boxes are off', page.is_disabled('#keepAe') and page.is_disabled('#keepAp'))
     page.evaluate("document.getElementById('more').open = true")
-    page.fill('#rampMax', '5')
-    page.press('#rampMax', 'Tab')
+    page.wait_for_timeout(800)
+    v = page.inner_text('#verdict')
+    check('bore: refused, with the reason, when the helix share of the force limit cannot feed the end teeth',
+          'No bore feed fits' in v and 'end teeth need' in v, v)
+    page.fill('#Fmax', '100')
+    page.press('#Fmax', 'Tab')
     page.wait_for_timeout(1500)
     v = page.inner_text('#verdict')
     print('--- bore verdict\n' + v)
+    check('bore: current 2 deg helix is flagged as ploughing', 'under the 4.0 µm minimum' in v, v)
+    check('bore: end teeth at their minimum or over, spindle at the max ramp speed',
+          'End teeth' in v and '(min 4.0)' in v and '244 m/min' in v, v)
     check('bore: optimized with a result', page.inner_text('#o_vf').strip() not in ('', '–'), v)
     page.click('#apply')
     if page.inner_text('#apply').startswith('Confirm'):
@@ -261,7 +282,8 @@ def bore_checks(pw):
     page.wait_for_timeout(600)
     it = calls('apply')[-1]['items'][0]
     angle = it.get('boreAngle', 0)
-    check('bore: the angle goes up to the Max ramp angle', 2 < angle <= 5 and f'2.0° → {angle:.1f}°' in v, (angle, v))
+    real = math.degrees(math.atan(11.7 / (math.pi * 5.35) * math.tan(math.radians(angle))))   # Fusion's angle -> the helix's own
+    check('bore: the helix goes up to the material\'s 5 deg, written as Fusion\'s angle', abs(real - 5) < 0.01 and f'2.0° → {angle:.1f}°' in v, (angle, real, v))
     check('bore: Apply writes rpm, feed and the angle, no geometry or pass change',
           it['id'] == 'b#1' and it['pass'] == 'rough' and not any(k in it for k in ('ae', 'ap', 'rampVf', 'rampAngle')), it)
     pitch = (12 - 0.3) * math.tan(math.radians(angle))   # measured in Fusion: rough bored dia x tan(angle); 0.15 stays for finishing
@@ -274,8 +296,8 @@ def bore_checks(pw):
     page.click('#next')
     page.wait_for_timeout(1200)
     v = page.inner_text('#verdict')
-    check('bore: Use Ramp Angle off runs on the pitch', 'Use Ramp Angle is off' in v and '1.00 mm pitch' in v
-          and abs(float(page.inner_text('#o_ap')) - 1.0) < 0.01 and '°' not in v.split('BORE')[1].split('\n')[1], (v, page.inner_text('#o_ap')))
+    check('bore: Use Ramp Angle off runs on the pitch', 'Use Ramp Angle is off' in v and '1.60 mm pitch' in v
+          and abs(float(page.inner_text('#o_ap')) - 1.6) < 0.01 and '°' not in v.split('BORE')[1].split('\n')[1], (v, page.inner_text('#o_ap')))
     page.click('#apply')
     if page.inner_text('#apply').startswith('Confirm'):
         page.click('#apply')

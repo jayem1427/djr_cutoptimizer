@@ -22,16 +22,22 @@
   const ANGLE_STEP = 0.25;            // degrees between the ramp angles tried
   const ANGLE_MAX = 15;               // never suggest a steeper helix than this
   const ANGLE_MIN = 0.5;              // never suggest a shallower helix than this
-  /* Max ramp angle when the limit is blank: a typical tool-maker figure for an aluminium end mill.
-     The end teeth only clear the floor up to their end clearance angle; steeper than that the heel
-     of the end face rubs, which no force model sees. */
+  /* Max ramp angle when the limit is blank and the material gives none: tool makers quote 1 to 3
+     degrees for ferrous work (3 to 10 for non-ferrous, which the material table carries). */
   const ANGLE_CEIL_DEFAULT = 3;
   /* Deepest slot one lap of the helix may cut, as a share of the tool diameter: the chips of a
      full-width slot have to climb out of a closed hole. */
   const PITCH_MAX_D = 0.5;
   /* Thinnest chip a ramp may take, as a share of the material's max chip: thinner,
      the edge rubs, heats the aluminium and welds it to the flutes. */
-  const RAMP_CHIP_FRAC = 0.5;
+  const RAMP_CHIP_FRAC = 0.65;
+  /* Share of the force, torque and power limits a helix may use. The force model sees the side
+     teeth cutting a slot one lap deep; the end teeth's cut and recut chips come on top. */
+  const LOAD_FRAC = 0.75;
+  /* The helix an entry ramp should run on, as shares of the tool diameter: just under the tool
+     (less its corner radii) so the hole is as wide as it gets with no post left standing in the
+     middle, and no narrower than half the tool where Fusion has to shrink it. */
+  const HELIX_D = 0.95, HELIX_MIN_D = 0.5;
 
   const pos = v => typeof v === "number" && isFinite(v) && v > 0;
 
@@ -55,10 +61,10 @@
      ANGLE_CEIL_DEFAULT), plus the operation's own angle if it is inside that range. A steeper
      angle than maxAngle is never kept: it comes down. maxAngle null = the angle can't be
      changed, so only the current one is tried. */
-  function anglesToTry(current, maxAngle) {
+  function anglesToTry(current, maxAngle, ceil) {
     if (!pos(current)) return [];
     if (maxAngle === null) return [current];
-    const top = Math.min(pos(maxAngle) ? maxAngle : ANGLE_CEIL_DEFAULT, ANGLE_MAX);
+    const top = Math.min(pos(maxAngle) ? maxAngle : pos(ceil) ? ceil : ANGLE_CEIL_DEFAULT, ANGLE_MAX);
     const out = [];
     for (let a = ANGLE_MIN; a < top - 1e-9; a += ANGLE_STEP) out.push(Math.round(a * 1000) / 1000);
     out.push(Math.round(top * 1000) / 1000);
@@ -89,9 +95,9 @@
      evalAngle(angle) -> { vf } (centre feed, mm/min) or null when that angle isn't feasible.
      Ties within 1 % keep the shallower angle (easier on the tool for the same time).
      Returns { angle, vf, descent, result } or null when no angle works. */
-  function chooseAngle(current, maxAngle, evalAngle) {
+  function chooseAngle(current, maxAngle, evalAngle, ceil) {
     let best = null;
-    for (const a of anglesToTry(current, maxAngle)) {
+    for (const a of anglesToTry(current, maxAngle, ceil)) {
       const r = evalAngle(a);
       if (!r || !pos(r.vf)) continue;
       const d = descent(r.vf, a);
@@ -99,6 +105,56 @@
     }
     return best;
   }
+
+  /* Share of a helix's metal the end teeth cut (the side teeth cut the rest), for a tool of
+     diameter D on a helix of centre diameter dia: tool area over the area the tool sweeps. With no
+     post left (dia <= D) that is (D / hole)^2; it does not depend on the angle. */
+  function endShare(D, dia) {
+    if (!pos(D) || !pos(dia)) return NaN;
+    const post = Math.max(0, dia - D);
+    return Math.min(1, D * D / ((D + dia) * (D + dia) - post * post));
+  }
+
+  /* Chip each end tooth takes (mm): how far the tool goes down between two teeth. Under the edge's
+     own sharpness the end face ploughs instead of cutting, and aluminium welds to it. */
+  function endChip(fz, angle) { return pos(fz) && pos(angle) ? fz * Math.sin(angle * RAD) : NaN; }
+
+  /* Feed per tooth (mm) that gives the end teeth a chip of endMin at this angle. */
+  function fzForEndChip(endMin, angle) { return pos(endMin) && pos(angle) ? endMin / Math.sin(angle * RAD) : 0; }
+
+  /* The helix diameters to write for a tool of diameter D and corner radius r (mm):
+     { dia, minDia }, rounded to 0.01 mm. */
+  function helixFor(D, r) {
+    if (!pos(D)) return null;
+    const flat = D - 2 * (pos(r) ? r : 0), r2 = v => Math.round(v * 100) / 100;
+    const dia = r2(Math.max(flat * HELIX_D, D * 0.25));
+    return { dia, minDia: Math.min(dia, r2(D * HELIX_MIN_D)) };
+  }
+
+  /* Narrower helixes to fall back on, widest first, when the load limits can't carry the full one
+     at an angle that feeds the end teeth: a narrower helix cuts less deep per lap at the same angle. */
+  function helixSteps(D, r) {
+    const h = helixFor(D, r);
+    if (!h) return [];
+    const out = [h.dia];
+    for (const k of [0.8, 0.65, HELIX_MIN_D]) {
+      const d = Math.round(D * k * 100) / 100;
+      if (d < out[out.length - 1] - 1e-9 && d >= h.minDia - 1e-9) out.push(d);
+    }
+    return out;
+  }
+
+  /* What the hole a helix cuts looks like: "open" (no post, the tool sweeps the whole hole),
+     "pin" (a post thinner than half the tool is left standing; it can snap off and jam) or
+     "post" (a sturdy post, the tool runs in a trench exactly its own width). */
+  function holeShape(D, dia) {
+    if (!pos(D) || !pos(dia)) return null;
+    return dia <= D + 1e-9 ? "open" : dia - D < 0.5 * D ? "pin" : "post";
+  }
+
+  /* Highest spindle speed (rpm) that keeps the edge of a tool of diameter D at or under vc m/min.
+     vc blank = no cap (Infinity). */
+  function rpmForSpeed(vc, D) { return pos(vc) && pos(D) ? vc * 1000 / (Math.PI * D) : Infinity; }
 
   /* Machines rarely reach the programmed feed on adaptive paths: acceleration and jerk limits
      slow every arc and direction change. If the machine only reaches pct % of the feed, the
@@ -136,7 +192,8 @@
   /* Minutes to ramp down depth mm at a given descent rate. */
   function rampMinutes(depth, descentRate) { return pos(depth) && pos(descentRate) ? depth / descentRate : NaN; }
 
-  return { ANGLE_STEP, ANGLE_MAX, ANGLE_MIN, ANGLE_CEIL_DEFAULT, PITCH_MAX_D, RAMP_CHIP_FRAC,
+  return { ANGLE_STEP, ANGLE_MAX, ANGLE_MIN, ANGLE_CEIL_DEFAULT, PITCH_MAX_D, RAMP_CHIP_FRAC, LOAD_FRAC, HELIX_D, HELIX_MIN_D,
+    endShare, endChip, fzForEndChip, helixFor, helixSteps, holeShape, rpmForSpeed,
     maxPitch, minRampChip, evacuationRisk, pitch, descent, diameters, anglesToTry, chooseAngle,
     minChipAtFullFeed, rampFz, capRampFeed, accelFeedCap, machineCompliance, rampMinutes };
 });

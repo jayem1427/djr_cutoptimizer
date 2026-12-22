@@ -961,41 +961,48 @@ class ApplySafety(unittest.TestCase):
         _State.document.name = 'Part v4'                                            # saved since
         self.assertTrue(OptimizerCommand.revert()['ok'])
 
-    # ---- item 6: widen the ramp helix
-    def test_widen_ramp_is_opt_in_and_only_for_a_helix_narrower_than_the_tool(self):
+    # ---- item 6: the helix model sets the ramp helix diameters
+    def test_helix_diameters_are_written_only_when_sent_and_revert(self):
         op = _fake_op('adaptive', op_rows=list(_RAMP_ROWS), name='R')              # D 6, helix 5.7, minimum 4
         p = self._read(op)[0]
         self.assertEqual(p['rampDiaSrc'], {'dia': 'helicalRampDiameter', 'minDia': 'minimumRampDiameter'})
         item = {'id': p['id'], 'n': 24000, 'vf': 6000, 'pass': 'rough', 'rampVf': 2000}
-        r = OptimizerCommand.apply([item], 0.05)                                    # not asked for: untouched
+        r = OptimizerCommand.apply([item], 0.05)                                    # not sent: untouched
         self.assertTrue(r['ok'], r)
         self.assertEqual(op.parameters.expr('minimumRampDiameter'), '4 mm')
-        r = OptimizerCommand.apply([dict(item, widenRamp=True)], 0.05)
+        r = OptimizerCommand.apply([dict(item, rampDia=5.7, rampMinDia=3)], 0.05)
         self.assertTrue(r['ok'], r)
-        self.assertEqual(op.parameters.expr('helicalRampDiameter'), '12 mm')        # 2 x D
-        self.assertEqual(op.parameters.expr('minimumRampDiameter'), '7.5 mm')       # 1.25 x D
+        self.assertEqual(op.parameters.expr('helicalRampDiameter'), '5.7 mm')
+        self.assertEqual(op.parameters.expr('minimumRampDiameter'), '3 mm')
         w = {x['name']: x for x in r['results'][0]['written']}
         self.assertEqual(w['minimumRampDiameter']['old'], '4 mm')
         self.assertEqual(w['helicalRampDiameter']['old'], 'Math.max(tool_diameter * 0.95, tool_diameter * 0.25)')
         self.assertTrue(OptimizerCommand.revert()['ok'])
         self.assertEqual(op.parameters.expr('helicalRampDiameter'), 'Math.max(tool_diameter * 0.95, tool_diameter * 0.25)')
+        self.assertEqual(op.parameters.expr('minimumRampDiameter'), '4 mm')
 
-    def test_widen_ramp_plan_edges(self):
+    def test_helix_diameter_write_order_and_guards(self):
         src = {'n': 'tool_spindleSpeed', 'vf': 'tool_feedCutting'}
         dia_src = {'dia': 'helicalRampDiameter', 'minDia': 'minimumRampDiameter'}
-        item = {'n': 24000, 'vf': 6000, 'pass': 'rough', 'widenRamp': True}
-        names = lambda **kw: [w[0] for w in cam_mapping.plan_writes(src, item, 0.05, **kw)][2:]
-        # minimum already as wide as the tool: nothing to fix
-        self.assertEqual(names(tool_d=6, ramp={'dia': 8, 'minDia': 6}, ramp_dia_src=dia_src), [])
-        self.assertEqual(names(tool_d=6, ramp={'dia': 8, 'minDia': None}, ramp_dia_src=dia_src), [])
-        # helix already 2 x D or more: never narrowed, only the minimum is raised
-        self.assertEqual(names(tool_d=6, ramp={'dia': 14, 'minDia': 3}, ramp_dia_src=dia_src), ['minimumRampDiameter'])
-        # the helix is written before the minimum, which may not be above it
-        self.assertEqual(names(tool_d=6, ramp={'dia': 5, 'minDia': 3}, ramp_dia_src=dia_src),
-                         ['helicalRampDiameter', 'minimumRampDiameter'])
-        with self.assertRaises(ValueError):                  # asked for, but Fusion has the field switched off
-            cam_mapping.plan_writes(src, item, 0.05, tool_d=6, ramp={'dia': 5, 'minDia': 3},
-                                    ramp_dia_src={'dia': None, 'minDia': None})
+        item = {'n': 24000, 'vf': 6000, 'pass': 'rough'}
+        names = lambda it, **kw: [w[0] for w in cam_mapping.plan_writes(src, dict(item, **it), 0.05, **kw)][2:]
+        # the welded ramp: helix 15 (minimum 12) down to 6.03 (minimum 3.18). The minimum goes
+        # first, or the helix would for a moment be under its own minimum.
+        self.assertEqual(names({'rampDia': 6.03, 'rampMinDia': 3.18}, tool_d=6.35, ramp={'dia': 15, 'minDia': 12},
+                               ramp_dia_src=dia_src), ['minimumRampDiameter', 'helicalRampDiameter'])
+        # a wider helix goes in before its minimum
+        self.assertEqual(names({'rampDia': 12, 'rampMinDia': 7.5}, tool_d=6, ramp={'dia': 5, 'minDia': 3},
+                               ramp_dia_src=dia_src), ['helicalRampDiameter', 'minimumRampDiameter'])
+        self.assertEqual(names({'rampMinDia': 3}, tool_d=6, ramp={'dia': 5.7, 'minDia': 4}, ramp_dia_src=dia_src),
+                         ['minimumRampDiameter'])
+        bad = [({'rampDia': 5, 'rampMinDia': 5.5}, dia_src),          # minimum above the helix
+               ({'rampMinDia': 6}, dia_src),                          # minimum above the helix Fusion holds
+               ({'rampDia': 40}, dia_src),                            # over 4 x D: a typo
+               ({'rampDia': 0}, dia_src),
+               ({'rampDia': 5.7, 'rampMinDia': 3}, {'dia': None, 'minDia': None})]   # Fusion has the fields switched off
+        for it, ds in bad:
+            with self.assertRaises(ValueError, msg=it):
+                cam_mapping.plan_writes(src, dict(item, **it), 0.05, tool_d=6, ramp={'dia': 5.7, 'minDia': 4}, ramp_dia_src=ds)
 
     # ---- item 7: flute count against the description
     def test_flute_mismatch_is_flagged_but_the_library_count_stays(self):
@@ -1062,7 +1069,7 @@ class WebCopy(unittest.TestCase):
         import re
         with open(os.path.join(ROOT, 'web', 'panel.html'), encoding='utf-8') as f:
             html = f.read()
-        rows = re.findall(r'"([^"]+)":\s*\{ kc1:(\d+),\s*mc:([\d.]+), hexD:([\d.]+),\s*hmMin:([\d.]+) \}', html)
+        rows = re.findall(r'"([^"]+)":\s*\{ kc1:(\d+),\s*mc:([\d.]+), hexD:([\d.]+),\s*hmMin:([\d.]+)[^}]*\}', html)
         self.assertGreaterEqual(len(rows), 15)
         for name, kc1, mc, hexd, hmmin in rows:
             self.assertTrue(0.001 <= float(hexd) <= 0.02, name)
@@ -1071,6 +1078,8 @@ class WebCopy(unittest.TestCase):
         self.assertEqual(al[1], '295')
         # 1/4" tool in aluminium: about 0.002" (0.05 mm) per tooth, as in common chip-load charts
         self.assertAlmostEqual(float(al[3]) * 6.35, 0.0508, places=3)
+        # the helix columns: aluminium carries an end-tooth chip floor, a 5 deg ceiling and the 800 SFM ramp speed
+        self.assertIn('"Aluminium (wrought)":      { kc1:295,  mc:0.25, hexD:0.008,  hmMin:0.005, endMin:0.004, rampDeg:5, rampVc:244 }', html)
 
 
 if __name__ == '__main__':

@@ -27,6 +27,7 @@ TOOL_NAMES = {
     'D':        ['tool_diameter'],
     'z':        ['tool_numberOfFlutes', 'tool_fluteCount', 'tool_flutes'],
     'fluteLen': ['tool_fluteLength'],
+    'cornerR':  ['tool_cornerRadius'],
     'stickout': ['tool_bodyLength', 'tool_shoulderLength', 'tool_overallLength'],
     'helix':    ['tool_helixAngle'],
     'type':     ['tool_type'],
@@ -57,10 +58,9 @@ RAMP_NAMES = {
 }
 RAMP_KIND = {'vf': 'feed', 'n': 'rpm', 'angle': 'deg', 'dia': 'len', 'minDia': 'len'}
 RAMP_TYPE = ['rampType']
-# "Also widen the ramp helix" (opt-in on Apply): the helix goes to 2 x D and the diameter
-# Fusion may shrink it to goes to 1.25 x D, so the tool's centre never cuts.
-RAMP_WIDE_FACTOR = 2.0
-RAMP_WIDE_MIN_FACTOR = 1.25
+# The helix diameters the panel's helix model asks for (item.rampDia / item.rampMinDia, mm) may
+# not be wider than this many tool diameters: a typo must not send the ramp across the part.
+RAMP_DIA_MAX_FACTOR = 4.0
 # The "Multiple Depths" checkbox (a boolean). Off means the operation cuts its whole depth in
 # one pass and maximumStepdown is switched off.
 MULTI_DEPTH_FLAG = ['doMultipleDepths']
@@ -118,7 +118,7 @@ def read_text(params: dict, names: list) -> Optional[str]:
 
 # What kind of quantity each field is, for unit parsing.
 KIND = {'n': 'rpm', 'vf': 'feed', 'fz': 'len', 'vc': 'speed', 'ae': 'len', 'ap': 'len',
-        'D': 'len', 'fluteLen': 'len', 'stickout': 'len', 'helix': 'deg', 'z': 'count'}
+        'D': 'len', 'fluteLen': 'len', 'cornerR': 'len', 'stickout': 'len', 'helix': 'deg', 'z': 'count'}
 
 # Fusion API values are in internal units. Used only when the expression can't be parsed
 # (for example, when it references other parameters). Verified against a Fusion 2706 dump:
@@ -301,7 +301,7 @@ def build_payload(strategy: str, op_params: dict, tool_params: dict, op_name: st
     stock = {k: read_value(op_params, names, 'len') for k, names in STOCK_NAMES.items()}
     stock_src = {k: found_name(op_params, names, 'len') for k, names in STOCK_NAMES.items()}
     stock_src['flag'] = next((n for n in STOCK_FLAG if n in op_params and isinstance(op_params[n][1], bool)), None)
-    # The helix diameters, for the opt-in "widen the ramp helix". Null when greyed out.
+    # The helix diameters, which the helix model may set. Null when greyed out.
     ramp_dia_src = {k: found_name(op_params, RAMP_NAMES[k], 'len') for k in ('dia', 'minDia')}
     for k, name in list(ramp_dia_src.items()):
         if name and not editable(op_params, name):
@@ -426,20 +426,6 @@ def _fmt(v: float) -> str:
     return f'{round(v, 4):g}'
 
 
-def widened_ramp(D: Optional[float], dia: Optional[float], min_dia: Optional[float]) -> Optional[dict]:
-    """The helix diameters "widen the ramp helix" writes, in mm: {'dia': x or None, 'minDia': y}.
-
-    None when the operation doesn't qualify: only one whose minimum ramp diameter is under the
-    tool diameter does. The helix goes to 2 x D (never narrower than it is: 'dia' is None when
-    it is already that wide) and the minimum to 1.25 x D."""
-    D, dia, min_dia = _num(D), _num(dia), _num(min_dia)
-    if not (D and D > 0 and min_dia is not None and 0 <= min_dia < D - 1e-6):
-        return None
-    wide = round(RAMP_WIDE_FACTOR * D, 3)
-    return {'dia': None if (dia is not None and dia >= wide - 1e-6) else wide,
-            'minDia': round(RAMP_WIDE_MIN_FACTOR * D, 3)}
-
-
 def plan_writes(src: dict, item: dict, clearance: float, stock_src: Optional[dict] = None,
                 ae_max: Optional[float] = None, ramp_src: Optional[dict] = None,
                 tool_d: Optional[float] = None, ramp: Optional[dict] = None,
@@ -447,9 +433,9 @@ def plan_writes(src: dict, item: dict, clearance: float, stock_src: Optional[dic
     """The parameter writes for one operation: [(name, expression, kind, target)].
 
     item.boreAngle (degrees, 0-15) writes a bore's helix angle to bore['angleSrc'].
-    item.keepStock leaves a finish pass's stock to leave as it is. item.widenRamp also writes
-    the helix diameters of widened_ramp (needs tool_d, ramp and ramp_dia_src from the payload);
-    an operation whose minimum ramp diameter is already the tool diameter or more is left alone.
+    item.keepStock leaves a finish pass's stock to leave as it is. item.rampDia and
+    item.rampMinDia (mm) write the ramp helix diameter and the minimum Fusion may shrink it to
+    (needs tool_d, ramp and ramp_dia_src from the payload); the minimum may not be above the helix.
 
     item: {n, vf, pass, ae?, ap?} from the panel (rpm, mm/min, mm). ae/ap are written only
     when given; ae_max caps an adaptive's optimal load (see max_optimal_load). rampVf/rampN
@@ -501,17 +487,30 @@ def plan_writes(src: dict, item: dict, clearance: float, stock_src: Optional[dic
         if name:
             a = round(a, 3)
             writes.append((name, f'{_fmt(a)} deg', 'deg', a))
-    if item.get('widenRamp'):
+    if item.get('rampDia') is not None or item.get('rampMinDia') is not None:
         ramp, ramp_dia_src = ramp or {}, ramp_dia_src or {}
-        wide = widened_ramp(tool_d, ramp.get('dia'), ramp.get('minDia'))
-        if wide is not None:
-            if not ramp_dia_src.get('minDia') or (wide['dia'] is not None and not ramp_dia_src.get('dia')):
-                raise ValueError('Couldn’t find this operation’s ramp helix diameter parameters (or Fusion has '
-                                 'them switched off), so the helix can’t be widened. Untick the widen box and apply again.')
-            # The helix first: the minimum may not be above it.
-            if wide['dia'] is not None:
-                writes.append((ramp_dia_src['dia'], f'{_fmt(wide["dia"])} mm', 'len', wide['dia']))
-            writes.append((ramp_dia_src['minDia'], f'{_fmt(wide["minDia"])} mm', 'len', wide['minDia']))
+        D, dia, md = _num(tool_d), _num(item.get('rampDia')), _num(item.get('rampMinDia'))
+        top = RAMP_DIA_MAX_FACTOR * D if D and D > 0 else None
+        for v, label in ((dia, 'ramp helix diameter'), (md, 'minimum ramp diameter')):
+            if v is not None and not (v > 0 and (top is None or v <= top + 1e-9)):
+                raise ValueError(f'Invalid {label}' + (f' (must be over 0 and at most {_fmt(top)} mm).' if top else '.'))
+        helix_after = dia if dia is not None else _num(ramp.get('dia'))
+        if md is not None and helix_after is not None and md > helix_after + 1e-9:
+            raise ValueError(f'The minimum ramp diameter ({_fmt(md)} mm) may not be above the helix diameter '
+                             f'({_fmt(helix_after)} mm).')
+        if (dia is not None and not ramp_dia_src.get('dia')) or (md is not None and not ramp_dia_src.get('minDia')):
+            raise ValueError('Couldn’t find this operation’s ramp helix diameter parameters (or Fusion has '
+                             'them switched off), so the helix can’t be set. Untick the helix box and apply again.')
+        pair = []
+        if dia is not None:
+            pair.append((ramp_dia_src['dia'], f'{_fmt(dia)} mm', 'len', round(dia, 4)))
+        if md is not None:
+            pair.append((ramp_dia_src['minDia'], f'{_fmt(md)} mm', 'len', round(md, 4)))
+        # The minimum may never be above the helix: a narrower helix goes in after its minimum.
+        old_min = _num(ramp.get('minDia'))
+        if dia is not None and md is not None and old_min is not None and dia < old_min - 1e-9:
+            pair.reverse()
+        writes.extend(pair)
 
     if item.get('boreAngle') is not None:
         a = _num(item['boreAngle'])
