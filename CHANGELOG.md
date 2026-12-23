@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.13.0 — 2026-12-22
+
+**Bores are gentle now, not fast.** A bore cut from solid gets a 1.5° helix and the slowest feed that still gives the side teeth the *Min ramp chip*. Before, it got the fastest descent that fit, about 5° in aluminium. A Ø10 bore with a 1/4" 3-flute goes from F1864 at 0.89 mm a turn (31 N side force) to F1212 at 0.27 mm a turn (7 N), and takes about five times as long. **Results change for every bore.**
+
+- **1.5° is a machinist's rule (1 to 1.5°), not a model result.** It replaces *Min end-tooth chip* on bores: that rule is what forced 5° and the side force with it. The end teeth now take about 0.9 µm a tooth, which v0.11 called ploughing; the panel shows the number. A November job on this machine ramped at 1.2° with the spindle near idle current. Entry ramps are unchanged and still follow *Min end-tooth chip*.
+- **Open Ø** on a bore's card, for a hole that is already there (pre-drilled, or a re-cut): type its narrowest width. The tool then only shaves the wall, at a feed set by the ring it takes (F753 for Ø8.4 opened to Ø10). It is never saved, it is forgotten when the selection changes, and the panel, the bulk list and the confirm box say the cut is only for an open hole.
+- **A helix wider than the tool is refused** (a hole over about 2 × the tool): it leaves a post in the middle and cuts a trench its own width. Rough those as a pocket or 2D adaptive.
+- *Max ramp angle* still wins when it is under 1.5°. With *Use Ramp Angle* off the angle is left alone. Bores show side force before and after instead of a removal-rate gain.
+
+**Not modelled.** Heat, chip packing and the finish circle's force. Not cut on the machine yet.
+
 ## v0.12.0 — 2026-12-22
 
 **Bores get a finishing pass.** A bore whose *Finishing Passes* is off is now switched on by Apply: the roughing helix leaves 0.2 mm on the wall and Fusion's finishing pass, one full-depth circle, cuts the hole to size. Before, the helix alone set the hole size, and whatever the tool was pushed off stayed on the wall: four Ø10 counterbores cut with a 1/4" tool came out 10 × 8.4 mm. **Results change for every bore without a finishing pass**: the helix is narrower by twice the finishing stepover, so its angle changes with it.

@@ -220,3 +220,24 @@ test("blank angle ceiling follows what the end teeth need, up to 10 deg", () => 
   assert.equal(R.angleCeilFor(3, 0, 0.05), 3);
   assert.equal(R.angleCeilFor(3, 0.004, 0.003), 3);
 });
+
+// Ring cut inside a hole, against a brute-force walk of the tool's edge: a point of the tool is in
+// metal when it is outside the open hole.
+test("ringCut: wrap inside an open hole matches a walk round the tool", () => {
+  for (const [D, hole, open] of [[6.35, 9.6, 8.4], [6.35, 10, 9.6], [6.35, 30, 25]]) {
+    const r = D / 2, e = hole / 2 - r, N = 200000;
+    let inCut = 0, sum = 0, max = 0;
+    for (let i = 0; i < N; i++) {
+      const a = Math.PI * i / N;                                      // 0 = the wall, half the tool
+      if (Math.hypot(e + r * Math.cos(a), r * Math.sin(a)) <= open / 2) continue;
+      inCut++; sum += Math.sin(a); max = Math.max(max, Math.sin(a));
+    }
+    const c = R.ringCut(D, hole, open);
+    near(c.max, max, 1e-3, `max chip share ${hole}/${open}`);
+    near(c.mean, sum / inCut, 1e-3, `mean chip share ${hole}/${open}`);
+    near(c.ae, r * (1 - Math.cos(Math.PI * inCut / N)), 1e-3, `ae ${hole}/${open}`);
+  }
+  assert.equal(R.ringCut(6.35, 30, 7), null);                          // ring wider than the tool: a post
+  assert.equal(R.ringCut(6.35, 10, 6), null);                          // tool doesn't fit
+  assert.equal(R.ringCut(6.35, 9.6, 9.6), null);                       // nothing to cut
+});

@@ -292,16 +292,13 @@ def bore_checks(pw):
     page.evaluate("document.getElementById('more').open = true")
     page.wait_for_timeout(800)
     v = page.inner_text('#verdict')
-    check('bore: refused, with the reason, when the helix share of the force limit cannot feed the end teeth',
-          'No bore feed fits' in v and 'end teeth need' in v, v)
+    check('bore: a gentle bore fits a 30 N force limit', 'Lightest cut' in v and 'No bore feed fits' not in v, v)
     page.fill('#Fmax', '100')
     page.press('#Fmax', 'Tab')
     page.wait_for_timeout(1500)
     v = page.inner_text('#verdict')
     print('--- bore verdict\n' + v)
-    check('bore: current 2 deg helix is flagged as ploughing', 'under the 4.0 µm minimum' in v, v)
-    check('bore: end teeth at their minimum or over, spindle at the max ramp speed',
-          'End teeth' in v and '(min 4.0)' in v and '244 m/min' in v, v)
+    check('bore: spindle at the max ramp speed, end-tooth chip shown', '244 m/min' in v and 'End teeth' in v, v)
     check('bore: optimized with a result', page.inner_text('#o_vf').strip() not in ('', '–'), v)
     page.click('#apply')
     if page.inner_text('#apply').startswith('Confirm'):
@@ -310,16 +307,44 @@ def bore_checks(pw):
     it = calls('apply')[-1]['items'][0]
     angle = it.get('boreAngle', 0)
     real = math.degrees(math.atan(11.7 / (math.pi * 5.35) * math.tan(math.radians(angle))))   # Fusion's angle -> the helix's own
-    check('bore: the helix goes up to the material\'s 5 deg, written as Fusion\'s angle', abs(real - 5) < 0.01 and f'2.0° → {angle:.1f}°' in v, (angle, real, v))
+    check('bore: the helix is 1.5 deg, written as Fusion\'s angle', abs(real - 1.5) < 0.01 and f'2.0° → {angle:.1f}°' in v, (angle, real, v))
     check('bore: Apply writes rpm, feed and the angle, no geometry or pass change',
           it['id'] == 'b#1' and it['pass'] == 'rough' and not any(k in it for k in ('ae', 'ap', 'rampVf', 'rampAngle')), it)
     pitch = (12 - 0.3) * math.tan(math.radians(angle))   # measured in Fusion: rough bored dia x tan(angle); 0.15 stays for finishing
     check('bore: the stepdown cell is the helix pitch', abs(float(page.inner_text('#o_ap')) - pitch) < 0.002 * pitch + 1e-3,
           (page.inner_text('#o_ap'), pitch))
+    solid = it['vf']
+    chip = solid / (it['n'] * 3)
+    check('bore: from solid the feed is the slowest that keeps the min ramp chip', 0.65 * 0.0508 <= chip < 0.65 * 0.0508 + 1e-3, chip)
+    page.fill('#openin', '10.4')
+    page.press('#openin', 'Tab')
+    page.wait_for_timeout(1200)
+    v = page.inner_text('#verdict')
+    vf = page.evaluate("applyItem(ops[idx]).vf")
+    check('bore: an open hole runs slower and says it is only for an open hole', 'Open hole' in v and vf < solid, (v, vf, solid))
+    page.click('#apply')
+    check('bore: an open hole is confirmed before it is written', 'only for a hole already open' in page.inner_text('body'))
+    page.click('[data-act=cancel]')
+    probe = page.evaluate('''(() => { const p = ops[idx], L = readLimits(), run = (o, x) => { openHoles[opKey(p)] = o; const r = optimizeBore(p, Object.assign({}, L, x)); return [r.ok, r.ok ? r.best.n : 0, r.ok ? r.best.hm : 0]; };
+      const out = { speed: run(10.4, { vcMax: 200 }), none: run(10.4, { nmax: 0, rampVc: 0, vcMax: 0 }), solid: run(0, { hmMin: 0.03 }) };
+      openHoles[opKey(p)] = 10.4; loadOps({ ok: true, ops }); out.kept = Object.keys(openHoles).length; return out; })()''')
+    check('bore: open hole obeys Max cutting speed and needs some speed limit', probe['speed'][0] and probe['speed'][1] <= 200000 / math.pi / 6.35 and not probe['none'][0], probe)
+    check('bore: from solid the average chip clears Min chip thickness', probe['solid'][0] and probe['solid'][2] >= 0.03 * 0.999, probe)
+    check('bore: a new selection forgets open Ø', probe['kept'] == 0, probe)
+    page.wait_for_timeout(1200)
+    page.fill('#openin', '6')
+    page.press('#openin', 'Tab')
+    page.wait_for_timeout(1200)
+    check('bore: an open hole the tool does not fit is refused', 'fit the Ø 6' in page.inner_text('#verdict'), page.inner_text('#verdict'))
+    page.fill('#openin', '')
+    page.press('#openin', 'Tab')
+    page.wait_for_timeout(1200)
+    check('bore: clearing open Ø goes back to the cut from solid', page.evaluate("applyItem(ops[idx]).vf") == solid)
     page.fill('#holein', '14')
     page.press('#holein', 'Tab')
     page.wait_for_timeout(1500)
-    check('bore: a typed hole diameter moves the helix', 'Ø 7.35 mm helix' in page.inner_text('#verdict'), page.inner_text('#verdict'))
+    v = page.inner_text('#verdict')
+    check('bore: a helix wider than the tool is refused for the post it leaves', 'Ø 7.35 mm helix leaves' in v and 'post' in v, v)
     page.click('#next')
     page.wait_for_timeout(1200)
     v = page.inner_text('#verdict')
