@@ -592,6 +592,22 @@ class PlanWrites(unittest.TestCase):
         with self.assertRaises(ValueError):
             cam_mapping.plan_writes(src, {'n': 18000, 'vf': 1000, 'boreAngle': 40}, 0.05, bore={'angleSrc': 'plungeAngle'})
 
+    def test_bore_finish_ticks_the_pass_before_its_stepover(self):
+        src = {'n': 'tool_spindleSpeed', 'vf': 'tool_feedCutting', 'ae': None, 'ap': None}
+        fs = {'flag': 'doFinishingPasses', 'stepover': 'finishingStepover'}
+        w = cam_mapping.plan_writes(src, {'n': 12231, 'vf': 1864, 'pass': 'rough', 'boreFinish': 0.2}, 0.05,
+                                    {}, tool_d=6.35, bore={'finishing': False, 'finishSrc': fs})
+        self.assertEqual([(n, e, k) for n, e, k, _ in w][2:],                  # the stepover is greyed out until the box is ticked
+                         [('doFinishingPasses', 'true', 'bool'), ('finishingStepover', '0.2 mm', 'len')])
+        with self.assertRaises(ValueError):                                    # never drop the finish pass silently
+            cam_mapping.plan_writes(src, {'n': 12231, 'vf': 1864, 'boreFinish': 0.2}, 0.05, tool_d=6.35, bore={'finishing': False, 'finishSrc': None})
+        with self.assertRaises(ValueError):                                    # ticked in Fusion since the panel read it: keep the user's stepover
+            cam_mapping.plan_writes(src, {'n': 12231, 'vf': 1864, 'boreFinish': 0.2}, 0.05, tool_d=6.35, bore={'finishing': True, 'finishSrc': fs})
+        with self.assertRaises(ValueError):                                    # rounds to 0 mm: not a finishing pass
+            cam_mapping.plan_writes(src, {'n': 12231, 'vf': 1864, 'boreFinish': 0.00004}, 0.05, tool_d=6.35, bore={'finishing': False, 'finishSrc': fs})
+        with self.assertRaises(ValueError):                                    # 2 mm on a 6.35 mm tool is a typo, not a finish
+            cam_mapping.plan_writes(src, {'n': 12231, 'vf': 1864, 'boreFinish': 2}, 0.05, tool_d=6.35, bore={'finishing': False, 'finishSrc': fs})
+
     def test_optimal_load_over_fusion_limit_is_refused(self):
         with self.assertRaises(ValueError) as e:
             cam_mapping.plan_writes(self.SRC, {'n': 18000, 'vf': 3000, 'ae': 5.9}, 0.05, None, ae_max=5.34)
@@ -711,6 +727,23 @@ class Apply(unittest.TestCase):
         self.assertEqual(P.expr('stockToLeave'), '0.1mm')                     # a bore's stock is never touched
         self.assertTrue(OptimizerCommand.revert()['ok'])
         self.assertEqual(P.expr('plungeAngle'), '2deg')
+
+    def test_apply_bore_switches_on_the_finishing_pass(self):
+        rows = [('tool_spindleSpeed', '12231 rpm', 12231.0), ('tool_feedCutting', '1864 mm/min', 1864.0),
+                ('auto_holeTopDiameter', '10.', 10.0), ('useAngle', 'true', True), ('plungeAngle', '5.729 deg', 5.729),
+                ('doFinishingPasses', 'false', False), ('finishingStepover', 'tool_diameter * 0.1', 0.0635)]
+        op = _fake_op('bore', op_rows=rows, name='Counterbore')
+        p = self._select(op)['Counterbore']
+        self.assertEqual(p['bore']['finishSrc'], {'flag': 'doFinishingPasses', 'stepover': 'finishingStepover'})
+        self.assertIs(p['bore']['finishing'], False)
+        r = OptimizerCommand.apply([{'id': p['id'], 'n': 12231, 'vf': 1864, 'pass': 'rough', 'boreFinish': 0.2}], 0.05)
+        self.assertTrue(r['ok'], r)
+        P = op.parameters
+        self.assertIs(P.itemByName('doFinishingPasses').value.value, True)
+        self.assertEqual(P.expr('finishingStepover'), '0.2 mm')
+        self.assertTrue(OptimizerCommand.revert()['ok'])
+        self.assertIs(P.itemByName('doFinishingPasses').value.value, False)
+        self.assertEqual(P.expr('finishingStepover'), 'tool_diameter * 0.1')
 
     def test_apply_refuses_optimal_load_over_99_percent(self):
         rows = [('tool_spindleSpeed', '24000 rpm', 24000), ('tool_feedCutting', '3000 mm/min', 300.0),

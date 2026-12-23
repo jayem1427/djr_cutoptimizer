@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.12.0 — 2026-12-22
+
+**Bores get a finishing pass.** A bore whose *Finishing Passes* is off is now switched on by Apply: the roughing helix leaves 0.2 mm on the wall and Fusion's finishing pass, one full-depth circle, cuts the hole to size. Before, the helix alone set the hole size, and whatever the tool was pushed off stayed on the wall: four Ø10 counterbores cut with a 1/4" tool came out 10 × 8.4 mm. **Results change for every bore without a finishing pass**: the helix is narrower by twice the finishing stepover, so its angle changes with it.
+
+- New limit *Bore finish pass* (under Ramp): the stepover to leave, blank = 0.2 mm, 0 = leave the bore's finishing pass as it is. A bore that already has a finishing pass keeps its own stepover.
+- The verdict says *Finish pass switched on* under *Act on this* and lists the finish circle's chip, which is thicker than the stepover suggests because the tool wraps further round inside a hole. A finish circle whose chip is under the min chip is flagged.
+- Apply ticks `doFinishingPasses` and then writes `finishingStepover` (Fusion greys the stepover out until the box is ticked); Revert puts both back. A stepover over a quarter of the tool diameter is refused.
+
+**Not modelled.** The finish circle's force and deflection: Fusion does not report the hole depth to the add-in. It runs at the bore's feed and spindle speed. Checked by the Python tests and the panel in headless Chrome; the finishing circle's path was read from a Fusion 2707 post.
+
 ## v0.11.3 — 2026-12-22
 
 **The ramp angle follows the end teeth.** With *Max ramp angle* blank, the ceiling is still the material's (5° in wrought aluminium), but a tool whose max chip can't feed the end teeth at that angle now gets the angle it needs, one 0.25° step spare, up to 10°. A 1/8 in 2-flute in 6061 needs 9.1°: its bores and ramps were refused in v0.11.0 and now come out at 9.5° (about 20 N). A number typed in *Max ramp angle* is never exceeded. **Results change** only for tools that were refused before; a 1/4 in tool needs 4.5° and stays at 5°. Checked by the Node tests and the panel in headless Chrome.

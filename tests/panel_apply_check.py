@@ -342,6 +342,10 @@ def bore_checks(pw):
       return [a.dia, RampPlan.pitch(a.dia, a.angle), RampPlan.pitch(c.dia, c.angle), a.toNominal(a.angle), m.dia, RampPlan.pitch(m.dia, m.angle)]; })()''')
     want = [7.7, 0.4086, 1.0236, 2.0, 5.7, 1.0]
     check('bore: geometry matches what Fusion posted', all(abs(x - y) < 6e-4 for x, y in zip(fus, want)), fus)
+    plan = page.evaluate('''(() => { const q = (hole, b) => { const gm = boreGeom({ kind: "bore", tool: { D: 6.35 }, bore: Object.assign({ hole, finishing: false, finishSrc: { flag: "doFinishingPasses", stepover: "finishingStepover" } }, b) }); return [gm.planFin, gm.dia]; };
+      return [q(10), q(6.6), q(10, { finishing: true, finishStepover: 0.15 }), q(10, { finishSrc: null })].flat(); })()''')
+    want = [0.2, 3.25, 0, 0.25, 0, 3.35, 0, 3.65]   # planned; too tight to leave stock; has its own; can't be written
+    check('bore: a finishing pass is planned only where it is off, writable and fits', all(abs(x - y) < 1e-6 for x, y in zip(plan, want)), plan)
     check('bore: no JavaScript errors', not errs, errs)
     browser.close()
 

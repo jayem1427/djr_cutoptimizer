@@ -277,6 +277,7 @@ canvas{ display:block; width:100%; height:128px; }
           <div class="r" title="Thinnest chip (feed per tooth) the side teeth may take on a helix. Thinner chips rub, heat the aluminium and weld it to the flutes. Blank = 65% of the material's max chip."><label for="rampChipMin">Min ramp chip</label><div class="box"><input id="rampChipMin" class="num" inputmode="decimal"><span>mm</span></div></div>
           <div class="r" title="Thinnest chip an end tooth may take on a helix: how far the tool goes down between two teeth (feed per tooth x sin of the angle). Under the sharpness of the edge the end face ploughs instead of cutting, and aluminium welds to it. A shallow, slow ramp is the worst case. Blank = the material's value (0.004 mm for aluminium and copper, off for the rest), shown in grey; 0 = off."><label for="rampEndMin">Min end-tooth chip</label><div class="box"><input id="rampEndMin" class="num" inputmode="decimal"><span>mm</span></div></div>
           <div class="r" title="Fastest cutting speed on a helix. The tool is buried full width with half of every turn in the cut, so it runs hotter than side milling: tool makers list ramps and slots at about 80% of the side-milling speed (244 m/min, 800 SFM, in aluminium). It sets the ramp spindle speed of an entry ramp and the spindle speed of a bore. Blank = the material's value, shown in grey; 0 = no cap."><label for="rampVc">Max ramp speed</label><div class="box"><input id="rampVc" class="num" inputmode="decimal"><span>m/min</span></div></div>
+          <div class="r" title="Stock a bore's roughing helix leaves on the wall for Fusion's finishing pass, a full-depth circle that cuts the hole to size. Without it the helix alone sets the hole size, and whatever the tool was pushed off stays on the wall. A bore with Finishing Passes off gets it switched on with this stepover; a bore that already has one keeps its own. Blank = 0.2 mm; 0 = leave the bore's finishing pass as it is."><label for="boreFinish">Bore finish pass</label><div class="box"><input id="boreFinish" class="num" inputmode="decimal"><span>mm</span></div></div>
           <div class="grp">Finish</div>
           <div class="r" title="Deflection limit for wall and floor finish passes. The tighter of this and Max tool deflection wins."><label for="deflFinish">Finish deflection</label><div class="box"><input id="deflFinish" class="num" inputmode="decimal"><span>mm</span></div></div>
           <div class="r" title="Stock a wall finish leaves on the floor, and a floor finish leaves on the walls."><label for="clearance">Finish clearance</label><div class="box"><input id="clearance" class="num" inputmode="decimal"><span>mm</span></div></div>
@@ -395,10 +396,10 @@ const MATERIALS = {
    cutting speed (m/min) of a helix when Max ramp speed is blank, the charts' 800 SFM. */
 const E_CARBIDE = 600000;   // N/mm², solid carbide (same as the calculator)
 const DEFAULT_MAT = "Aluminium (wrought)";
-const VERSION = "0.11.3";
-const LIMIT_FIELDS = ["Fmax","slopeMax","hexMax","hmMin","nmax","aePct","vfmax","deflMax","vcMin","vcMax","helixDefault","pmax","tmax","eta","deflFinish","clearance","feedReach","rampMax","rampChipMin","rampEndMin","rampVc","tir","stiffness","accelMax","roughAeMin","roughChipMin"];
+const VERSION = "0.12.0";
+const LIMIT_FIELDS = ["Fmax","slopeMax","hexMax","hmMin","nmax","aePct","vfmax","deflMax","vcMin","vcMax","helixDefault","pmax","tmax","eta","deflFinish","clearance","feedReach","rampMax","rampChipMin","rampEndMin","rampVc","tir","stiffness","accelMax","roughAeMin","roughChipMin","boreFinish"];
 const DEFAULT_LIMITS = { Fmax:30, slopeMax:2.5, hexMax:"", hmMin:"", nmax:24000, aePct:40, vfmax:"", deflMax:"", vcMin:"", vcMax:"", helixDefault:45, pmax:1.5, tmax:0.6, eta:0.8,
-  deflFinish:0.01, clearance:0.05, feedReach:"", rampMax:"", rampChipMin:"", rampEndMin:"", rampVc:"", tir:"", stiffness:"", accelMax:"", roughAeMin:"", roughChipMin:"" };
+  deflFinish:0.01, clearance:0.05, feedReach:"", rampMax:"", rampChipMin:"", rampEndMin:"", rampVc:"", tir:"", stiffness:"", accelMax:"", roughAeMin:"", roughChipMin:"", boreFinish:"" };
 const DEFAULT_CLEARANCE = 0.05;
 const WORKING = "__working";          // auto-saved working limits; hidden from the profile list
 const STEP = 0.1;
@@ -862,10 +863,38 @@ const BORE_ANGLE_DEFAULT = 2;
 /* Measured in Fusion: the helix drops (rough bored Ø) × tan(Fusion's angle) per turn, so the
    angle of the tool-centre helix is not Fusion's number. `angle` is the real one the model uses;
    `nominal` is Fusion's, and toNominal converts back for display and Apply. */
+const BORE_FINISH_DEFAULT = 0.2;   // mm left for a bore's finishing pass when Bore finish pass is blank
+/* The finishing stepover (mm) Apply will switch on for a bore whose Finishing Passes is off, or 0:
+   a bore that has one keeps its own, and so does one Fusion won't let us write. */
+function boreFinishPlan(p){ return p.kind === "bore" && (p.bore || {}).finishing === false && !boreFinishWhy(p) ? boreFinishWant() : 0; }
+function boreFinishWant(){ const v = num("boreFinish"); return v > 0 ? v : BORE_FINISH_DEFAULT; }
+/* Why a bore with Finishing Passes off gets no finishing pass from Apply; "" when it gets one
+   (or already has one, or isn't a bore). */
+function boreFinishWhy(p){
+  const b = p.bore || {}, s = b.finishSrc, D = p.tool.D, want = boreFinishWant();
+  if(p.kind !== "bore" || b.finishing !== false) return "";
+  if(num("boreFinish") === 0) return "Bore finish pass is 0, so the bore is left as it is.";
+  if(!s || !s.flag || !s.stepover) return "Fusion’s Finishing Passes can’t be written on this operation. Tick it in Fusion.";
+  if(want > 0.25 * D + 1e-9) return `Bore finish pass (${g(want,2)} mm) is over a quarter of the Ø ${g(D,3)} mm tool. Lower it.`;
+  const o = geomOverride(p), holeIn = isFinite(o.hole) && o.hole > 0 ? o.hole : b.hole;
+  /* The roughing helix must stay at least a tenth of the tool wide once the stepover is left. */
+  if(holeIn > 0 && holeIn - 2 * (b.stock > 0 ? b.stock : 0) - 2 * want - D < 0.1 * D) return `The hole is too close to the tool’s size to leave ${g(want,2)} mm for a finishing pass.`;
+  return "";
+}
+/* Thickest chip (as a share of the feed per tooth) on the finishing circle of a bore: a tool of
+   diameter D taking fin off the wall of a hole of diameter hole. Inside a hole the tool wraps
+   further round than on a straight wall, so the chip is thicker than the stepover suggests. */
+function boreFinishChip(D, hole, fin){
+  const R = hole / 2, r = D / 2, e = R - r;
+  if(!(e > 0) || !(fin > 0)) return NaN;
+  const c = ((R - fin) * (R - fin) - r * r - e * e) / (2 * r * e);
+  return c <= 0 ? 1 : c >= 1 ? 0 : Math.sqrt(1 - c * c);   // wrapped past 90°: the full feed per tooth
+}
 function boreGeom(p){
   const b = p.bore || {}, D = p.tool.D, o = geomOverride(p), deg = 180 / Math.PI;
   const typed = isFinite(o.hole) && o.hole > 0, holeIn = typed ? o.hole : b.hole;
-  const stock = b.stock > 0 ? b.stock : 0, fin = b.finishing && b.finishStepover > 0 ? b.finishStepover : 0;
+  const planFin = boreFinishPlan(p);
+  const stock = b.stock > 0 ? b.stock : 0, fin = planFin > 0 ? planFin : b.finishing && b.finishStepover > 0 ? b.finishStepover : 0;
   /* The roughing helix leaves the stock to leave, and the finishing pass's stepover, on the wall. */
   const hole = holeIn > 0 ? holeIn - 2 * stock - 2 * fin : NaN, last = hole - D;
   /* Multiple Passes: the first helix is the narrow one that cuts full width. */
@@ -875,7 +904,7 @@ function boreGeom(p){
   const real = n => Math.atan(k * Math.tan(n / deg)) * deg;
   const angle = nominal ? real(nominal) : fromPitch ? Math.atan(b.pitch / (Math.PI * dia)) * deg : real(BORE_ANGLE_DEFAULT);
   return { hole, holeIn, typed, dia, last, passes: extra ? b.passes : 1, angle, nominal: nominal || (fromPitch ? null : BORE_ANGLE_DEFAULT),
-    toNominal: a => Math.atan(Math.tan(a / deg) / k) * deg, assumedAngle: !nominal && !fromPitch, fromPitch, stock, fin };
+    toNominal: a => Math.atan(Math.tan(a / deg) / k) * deg, assumedAngle: !nominal && !fromPitch, fromPitch, stock, fin, planFin };
 }
 function boreQ(vf, angle, hole, D){
   const core = Math.max(0, hole - 2 * D);
@@ -1150,6 +1179,7 @@ function renderChipAuto(){
   $("rampMax").placeholder = g(M.rampDeg || RampPlan.ANGLE_CEIL_DEFAULT, 2);
   $("rampEndMin").placeholder = M.endMin ? g(M.endMin, 2) : "off";
   $("rampVc").placeholder = M.rampVc ? g(M.rampVc, 3) : "none";
+  $("boreFinish").placeholder = g(BORE_FINISH_DEFAULT, 2);
   $("hexLbl").textContent = $("hexMax").value ? "Max chip thickness" : "Max chip thickness · auto";
   $("hmLbl").textContent = $("hmMin").value ? "Min chip thickness" : "Min chip thickness · auto";
   const oneD = mode === "one" || new Set(readable().map(q => q.tool.D)).size <= 1;
@@ -1245,6 +1275,13 @@ function renderOne(){
       const left = [gm.stock && `${g(gm.stock,2)} mm stock`, gm.fin && `${g(gm.fin,2)} mm for finishing`].filter(Boolean);
       rampL.push(`Ø ${g(gm.dia,3)} mm helix · ${gm.fromPitch ? "" : (ob.angleChanged ? `${g(gm.nominal,2)}° → <b>${g(ob.nominal,2)}°</b>` : `${g(ob.nominal,2)}°`) + " · "}${g(b.pitch,2)} mm/turn · descends ${f(b.descent,0)} mm/min`);
       if(left.length) rampL.push(`Leaves ${left.join(" + ")} on the wall.`);
+      if(gm.planFin > 0) act.push(tip(`<b>Finish pass switched on:</b> the helix leaves ${g(gm.planFin,2)} mm and a full-depth circle cuts the hole to size.`, "Without a finishing pass the roughing helix alone sets the hole size, and whatever the tool was pushed off stays on the wall. Apply ticks Finishing Passes and writes the stepover; set Bore finish pass to 0 to leave it off."));
+      else if(p.bore.finishing === false && !gm.fin) act.push(tip("<b>No finish pass:</b> the roughing helix cuts the hole to size.", boreFinishWhy(p) + " Whatever the tool is pushed off stays on the wall."));
+      if(gm.fin > 0){
+        const share = boreFinishChip(p.tool.D, gm.holeIn - 2 * gm.stock, gm.fin), fc = b.chip * share;
+        if(isFinite(fc)) rampL.push(tip(`Finish circle chip ${g(fc,3)} mm.`, "The finishing circle runs at the bore’s feed and spindle speed and takes the finishing stepover at full depth. Its thickest chip is the feed per tooth times the sine of how far the tool wraps round inside the hole."));
+        if(isFinite(fc) && fc < Lo.hmMinBase * 0.995) act.push(tip(`Finish circle chip ${g(fc,3)} mm, under the ${g(Lo.hmMinBase,3)} mm min chip: it rubs.`, "Raise Bore finish pass so the finishing circle takes a real chip."));
+      }
       rampL.push(`Chip load ${g(b.chip,3)} mm (min ${g(ob.chipMin,3)}).`);
       if(ob.endMin > 0) rampL.push(tip(`End teeth ${um(b.endChip)} µm a tooth (min ${um(ob.endMin)}), ${f(ob.share * 100,0)}% of the metal.`, WHY_END));
       if(ob.speedCapped) rampL.push(tip(`Spindle held to ${f(b.n,0)} rpm: ${f(ob.vc,0)} m/min, the max ramp speed.`, "A bore is a helix the whole way down: the tool is buried full width, so it runs at the ramp speed."));
@@ -1370,6 +1407,7 @@ function pending(p, o){
   if(it.rampN !== undefined && !same(Math.floor(it.rampN), rr.n, 0.5)) return true;
   if(it.rampAngle !== undefined && !same(Math.round(it.rampAngle * 1e3) / 1e3, rr.angle, 1e-3)) return true;
   if(it.boreAngle !== undefined && !same(Math.round(it.boreAngle * 1e3) / 1e3, (p.bore || {}).angle, 1e-3)) return true;
+  if(it.boreFinish !== undefined) return true;
   if(it.pass !== "rough" && !it.keepStock){
     const c = clearanceOf(readLimits()), want = it.pass === "wall" ? [0, c] : [c, 0], s = p.stock || {};
     if(!same(want[0], s.radial, 1e-4) || !same(want[1], s.axial, 1e-4)) return true;
@@ -1400,6 +1438,7 @@ function applyItem(p, o){
   if(p.kind === "bore"){
     const ob = results[opKey(p)].opt.bore;
     if(ob && ob.angleChanged && ob.canAngle) it.boreAngle = ob.nominal;
+    if(ob && ob.gm.planFin > 0) it.boreFinish = ob.gm.planFin;
     return it;
   }
   if(ps === "rough"){
@@ -1432,6 +1471,7 @@ function itemWrites(p, it){
   if(it.rampN !== undefined) add("ramp spindle speed", r.n);
   if(it.rampAngle !== undefined) add("ramp angle", r.angle);
   if(it.boreAngle !== undefined) add("bore ramp angle", (p.bore || {}).angleSrc);
+  if(it.boreFinish !== undefined){ const fs = (p.bore || {}).finishSrc || {}; add("bore finishing pass", fs.flag); add("bore finishing stepover", fs.stepover); }
   if(it.rampDia !== undefined) add("ramp helix diameter", d.dia);
   if(it.rampMinDia !== undefined) add("minimum ramp diameter", d.minDia);
   if(it.pass !== "rough" && !it.keepStock){ add("radial stock to leave", k.radial); add("axial stock to leave", k.axial); }

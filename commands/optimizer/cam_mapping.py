@@ -77,6 +77,8 @@ BORE_NAMES = {'hole': ['auto_holeTopDiameter'], 'angle': ['plungeAngle'], 'useAn
               'passes': ['numberOfStepovers'], 'passStepover': ['stepover'],
               'finishing': ['doFinishingPasses'], 'finishStepover': ['finishingStepover'],
               'through': ['auto_holeIsThrough']}
+# A bore's finishing stepover (item.boreFinish, mm) may not be over this share of the tool diameter.
+BORE_FINISH_MAX_FACTOR = 0.25
 # The "Stock to Leave" checkbox that enables the two values (a boolean parameter).
 STOCK_FLAG = ['useStockToLeave']
 PASSES = ('rough', 'wall', 'floor')
@@ -348,6 +350,11 @@ def _bore_payload(op_name, strategy, label, card, tool, op, op_params, material,
         angle_src = None
     pitch = read_value(op_params, BORE_NAMES['pitch'], 'len') if use_angle is False else None
     finishing = _flag(op_params, BORE_NAMES['finishing'])
+    # The finishing pass can be switched on only when both its checkbox and its stepover exist;
+    # the stepover is greyed out until the checkbox is ticked, so only the checkbox must be editable.
+    fin_flag = next((n for n in BORE_NAMES['finishing'] if n in op_params and editable(op_params, n)), None)
+    fin_step = next((n for n in BORE_NAMES['finishStepover'] if n in op_params), None)
+    finish_src = {'flag': fin_flag, 'stepover': fin_step} if finishing is not None and fin_flag and fin_step else None
     multi = _flag(op_params, BORE_NAMES['multiPass']) is True
     passes = None
     for name in BORE_NAMES['passes']:
@@ -369,6 +376,7 @@ def _bore_payload(op_name, strategy, label, card, tool, op, op_params, material,
                     'multiPass': multi, 'passes': passes if multi and passes and passes >= 1 else 1,
                     'passStepover': read_value(op_params, BORE_NAMES['passStepover'], 'len') if multi else None,
                     'finishing': finishing, 'finishStepover': read_value(op_params, BORE_NAMES['finishStepover'], 'len') if finishing else None,
+                    'finishSrc': finish_src,
                     'stock': stock if stock and stock > 0 else 0.0,
                     'through': _flag(op_params, BORE_NAMES['through'])}}
     said = flutes_in_description(card['description'])
@@ -433,6 +441,7 @@ def plan_writes(src: dict, item: dict, clearance: float, stock_src: Optional[dic
     """The parameter writes for one operation: [(name, expression, kind, target)].
 
     item.boreAngle (degrees, 0-15) writes a bore's helix angle to bore['angleSrc'].
+    item.boreFinish (mm) ticks a bore's Finishing Passes and writes its stepover (bore['finishSrc']).
     item.keepStock leaves a finish pass's stock to leave as it is. item.rampDia and
     item.rampMinDia (mm) write the ramp helix diameter and the minimum Fusion may shrink it to
     (needs tool_d, ramp and ramp_dia_src from the payload); the minimum may not be above the helix.
@@ -526,6 +535,22 @@ def plan_writes(src: dict, item: dict, clearance: float, stock_src: Optional[dic
                              'switched off). Tick Use Ramp Angle in Fusion and reselect the operation.')
         a = round(a, 3)
         writes.append((name, f'{_fmt(a)} deg', 'deg', a))
+
+    if item.get('boreFinish') is not None:
+        fin = _num(item['boreFinish'])
+        fin = round(fin, 4) if fin is not None else None
+        top = BORE_FINISH_MAX_FACTOR * tool_d if tool_d and tool_d > 0 else None
+        if (bore or {}).get('finishing') is not False:
+            raise ValueError('This bore’s Finishing Passes is no longer off in Fusion. Reselect the operation.')
+        if not (fin and fin > 0) or (top is not None and fin > top + 1e-9):
+            raise ValueError('Invalid bore finishing stepover (must be over 0 and at most '
+                             f'{BORE_FINISH_MAX_FACTOR:g} × the tool diameter).')
+        fsrc = (bore or {}).get('finishSrc') or {}
+        if not fsrc.get('flag') or not fsrc.get('stepover'):
+            raise ValueError('This bore’s finishing pass can’t be switched on from here. Tick Finishing Passes '
+                             'in Fusion and reselect the operation.')
+        writes.append((fsrc['flag'], 'true', 'bool', True))
+        writes.append((fsrc['stepover'], f'{_fmt(fin)} mm', 'len', fin))
 
     p = item.get('pass') or 'rough'
     if p not in PASSES:
