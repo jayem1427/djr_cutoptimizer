@@ -1112,8 +1112,8 @@ class WebCopy(unittest.TestCase):
         self.assertEqual(al[1], '295')
         # 1/4" tool in aluminium: about 0.002" (0.05 mm) per tooth, as in common chip-load charts
         self.assertAlmostEqual(float(al[3]) * 6.35, 0.0508, places=3)
-        # the helix columns: aluminium carries an end-tooth chip floor, a 5 deg ceiling and the 800 SFM ramp speed
-        self.assertIn('"Aluminium (wrought)":      { kc1:295,  mc:0.25, hexD:0.008,  hmMin:0.005, endMin:0.004, rampDeg:5, rampVc:244 }', html)
+        # the helix speed cap comes from the material table
+        self.assertIn('"Aluminium (wrought)":      { kc1:295,  mc:0.25, hexD:0.008,  hmMin:0.005, rampVc:244 }', html)
 
 
 if __name__ == '__main__':

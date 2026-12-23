@@ -64,7 +64,7 @@ RAMP_DIA_MAX_FACTOR = 4.0
 # The "Multiple Depths" checkbox (a boolean). Off means the operation cuts its whole depth in
 # one pass and maximumStepdown is switched off.
 MULTI_DEPTH_FLAG = ['doMultipleDepths']
-MAX_RAMP_ANGLE = 15.0               # degrees; matches RampPlan.ANGLE_MAX in web/ramp.js
+MAX_RAMP_ANGLE = 15.0               # degrees; the panel writes 1.5 or less, this refuses a typo
 # Bore: one helix down the hole. Verified (Fusion 2706, 7 bores): the helix angle is plungeAngle
 # (degrees), used when the useAngle checkbox ("Use Ramp Angle") is on; auto_holeTopDiameter is the
 # selected hole's diameter, its internal value in mm (12. -> 12.0), unlike other lengths (cm).

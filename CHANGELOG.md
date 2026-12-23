@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.14.0 — 2026-12-22
+
+**Entry ramps follow the same gentle rule as bores.** An adaptive's or pocket's helical entry gets 1.5° and the slowest feed that keeps the *Min ramp chip*. Before, it got the fastest descent that fit, about 5° in aluminium. **Results change for every helical entry ramp**: side force drops and the ramp takes longer. The helix still moves under the tool, so no post is left.
+
+- 1.5° is a machinist's rule (1 to 1.5°), not a model result. *Max ramp angle* still wins when it is lower.
+- **Removed: *Min end-tooth chip*** and the angle search built on it. The panel still shows what the end teeth take, about 0.9 µm with a 1/4" 3-flute, but nothing holds it up: air or coolant has to reach the cut.
+- The verdict shows the ramp's side force before and after, and says when a ramp gets slower.
+- A ramp now also keeps the average chip over *Min chip thickness*. With *Max acceleration* set, a few small bores that were refused for that now get a cut at a slower spindle; other bores are unchanged from v0.13.0.
+
+**Not modelled.** Heat and chip packing. Not cut on the machine yet.
+
 ## v0.13.0 — 2026-12-22
 
 **Bores are gentle now, not fast.** A bore cut from solid gets a 1.5° helix and the slowest feed that still gives the side teeth the *Min ramp chip*. Before, it got the fastest descent that fit, about 5° in aluminium. A Ø10 bore with a 1/4" 3-flute goes from F1864 at 0.89 mm a turn (31 N side force) to F1212 at 0.27 mm a turn (7 N), and takes about five times as long. **Results change for every bore.**

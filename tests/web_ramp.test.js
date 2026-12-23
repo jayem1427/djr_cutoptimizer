@@ -37,14 +37,6 @@ test("ramp chip is the centre feed per tooth at every helix diameter", () => {
   assert.ok(Number.isNaN(R.rampFz(0, 24000, 3)));
 });
 
-test("ramp feed is held to the cutting feed unless that thins the chip under the minimum", () => {
-  assert.equal(R.capRampFeed(2000, 5000, 0.04, 24000, 3), 2000);       // under the cutting feed: kept
-  assert.equal(R.capRampFeed(3600, 3000, 0.04, 24000, 3), 3000);       // capped; 3000 is 0.0417 mm, fine
-  assert.equal(R.capRampFeed(3600, 2000, 0.04, 24000, 3), 2880);       // cap would give 0.028: lifted to 0.04
-  assert.equal(R.capRampFeed(2500, 2000, 0.04, 24000, 3), 2500);       // never above the feed inside the limits
-  assert.equal(R.capRampFeed(3600, 2000, NaN, 24000, 3), 2000);
-});
-
 test("pitch and descent", () => {
   near(R.pitch(6, 1.5), 0.4935, 1e-3, "pitch");
   near(R.descent(275, 1.5), 7.2, 0.01, "R2 ramp descends ~7 mm/min");
@@ -69,30 +61,6 @@ test("diameters: the small helix Fusion may shrink to is checked too", () => {
   assert.deepEqual(R.diameters(9.05, 12), [9.05]);
 });
 
-test("angles to try: 0.5° up to the max, steeper ramps come down", () => {
-  assert.deepEqual(R.anglesToTry(1.2, null), [1.2]);                 // angle can't be changed
-  assert.deepEqual(R.anglesToTry(1.2, 1.5), [0.5, 0.75, 1, 1.2, 1.25, 1.5]);
-  assert.equal(R.anglesToTry(2, "").at(-1), R.ANGLE_CEIL_DEFAULT);    // blank max = 3°
-  assert.equal(R.anglesToTry(5, "").at(-1), 3);                       // a 5° ramp comes down
-  assert.ok(!R.anglesToTry(5, "").includes(5));
-  assert.equal(R.anglesToTry(2, 90).at(-1), R.ANGLE_MAX);
-  assert.equal(R.anglesToTry(2, 3)[0], R.ANGLE_MIN);
-  assert.deepEqual(R.anglesToTry(0, 3), []);
-});
-
-test("chooseAngle picks the fastest descent, keeps the shallower on a tie", () => {
-  // feed falls slower than tan rises: steepest wins
-  let best = R.chooseAngle(1.2, 3, a => ({ vf: 900 / Math.sqrt(a) }));
-  assert.equal(best.angle, 3);
-  // feed falls exactly as tan rises: descent flat, so the shallowest stays
-  best = R.chooseAngle(2, 3, a => ({ vf: 1000 / Math.tan(a * Math.PI / 180) }));
-  assert.equal(best.angle, R.ANGLE_MIN);
-  // infeasible above 2.5°
-  best = R.chooseAngle(2, 3, a => a > 2.5 ? null : { vf: 900 });
-  assert.equal(best.angle, 2.5);
-  assert.equal(R.chooseAngle(2, 3, () => null), null);
-});
-
 test("pitch cap, min ramp chip and evacuation flags", () => {
   near(R.maxPitch(6.35), 3.175, 1e-9, "half the diameter");
   near(R.minRampChip(0.0508), 0.033, 1e-4, "65 % of the max chip");
@@ -104,25 +72,12 @@ test("pitch cap, min ramp chip and evacuation flags", () => {
 
 // The 100 W motor mount, OP1-4 Recess rough: 1/4" 3-flute, 6061, Ø15 helix, 24,000 rpm.
 // It was programmed at 2° and 1537 mm/min (a 0.021 mm chip) and welded chips on the first ramp.
-test("motor mount recess ramp: chip stays above the minimum, angle comes from the limits", () => {
-  const t = { D: 6.35, z: 3, helix: 45, kc1: 295, mc: 0.25 };
-  const hexMax = 0.008 * 6.35, chipMin = R.minRampChip(hexMax);
-  const L = { Fmax: 100, slopeMax: 2.5, nmax: 24000, Pmax: 1.5, eta: 0.6, Tmax: 0.5, hexMax,
-    hmMin: chipMin * C.hmPerFz(6.35, 6.35) };
-  near(R.rampFz(1537, 24000, 3), 0.0213, 2e-4, "the welded ramp's chip");
-  assert.ok(R.rampFz(1537, 24000, 3) < chipMin, "the old ramp is under the min ramp chip");
-  const evalAt = a => {
-    const ap = R.pitch(15, a);
-    if (ap > R.maxPitch(6.35)) return null;
-    const r = C.optimize(t, L, { aeLock: 6.35, apLock: ap });
-    return r.ok ? { vf: R.capRampFeed(r.best.vf, 5053, chipMin, 24000, 3), fz: r.best.fz } : null;
-  };
-  const best = R.chooseAngle(2, "", evalAt);                           // blank max: up to 3°
-  assert.equal(best.angle, 3);
-  assert.ok(best.result.fz >= chipMin - 1e-9, `chip ${best.result.fz}`);
-  const free = R.chooseAngle(2, 8, evalAt);                            // allow up to 8°: torque sets it
-  assert.ok(free.angle > 3 && free.angle <= 5, `angle ${free.angle}`);
-  assert.ok(free.result.fz >= chipMin - 1e-9);
+test("motor mount recess ramp: 1.5 deg at the min ramp chip is a far lighter cut than 5 deg", () => {
+  const t = C.normTool({ D: 6.35, z: 3, helix: 45, kc1: 295, mc: 0.25 }), chip = R.minRampChip(0.008 * 6.35);
+  assert.ok(R.rampFz(1537, 24000, 3) < chip, "the welded ramp's side chip was under the minimum");
+  assert.equal(R.HELIX_ANGLE, 1.5);
+  const peak = (a, fz) => C.describe(t, 12231, 6.35, R.pitch(6.03, a), fz, 0.1).peak;
+  assert.ok(peak(R.HELIX_ANGLE, chip) < 0.3 * peak(5, 0.0508), "side force");
 });
 
 test("feed reached raises the min chip at the programmed feed", () => {
@@ -180,18 +135,12 @@ test("end teeth cut tool area over swept area of the metal, at any angle", () =>
 
 // Both welded ramps on the 100 W motor mount ran a Ø15 helix with a 1/4" 3-flute at 24,000 rpm:
 // 2° at 1537 mm/min (17 Dec) and 3° at 2392 mm/min (21 Dec, the tool snapped).
-test("the two welded ramps starved the end teeth; the tool makers' ramp does not", () => {
-  const END_MIN = 0.004;
+test("end-tooth chip of the two welded ramps and the tool makers' ramps", () => {
   near(R.endChip(R.rampFz(1537, 24000, 3), 2), 0.00075, 3e-5, "17 Dec end chip");
   near(R.endChip(R.rampFz(2392, 24000, 3), 3), 0.00174, 3e-5, "21 Dec end chip");
-  assert.ok(R.endChip(R.rampFz(2392, 24000, 3), 3) < END_MIN / 2);
   // IMCO M233 and RedLine XHP charts, 6061: 3° at 0.0576 and 0.061 mm per tooth
   near(R.endChip(0.0576, 3), 0.0030, 5e-5, "IMCO");
   near(R.endChip(0.061, 3), 0.0032, 5e-5, "RedLine");
-  // feed per tooth that feeds the end teeth: only a steep helix gets there under the 0.051 max chip
-  assert.ok(R.fzForEndChip(END_MIN, 3) > 0.0508);
-  near(R.fzForEndChip(END_MIN, 5), 0.0459, 1e-4, "5°");
-  assert.equal(R.fzForEndChip(0, 5), 0);                               // off
   assert.ok(Number.isNaN(R.endChip(0.05, 0)));
 });
 
@@ -206,19 +155,6 @@ test("helix to write: just under the tool less its corner radii, no post", () =>
   assert.equal(R.holeShape(6.35, 15), "post");                            // the welded ramps: a trench
   near(R.rpmForSpeed(244, 6.35), 12231, 1, "800 SFM on a 1/4 in tool");
   assert.equal(R.rpmForSpeed("", 6.35), Infinity);
-  assert.equal(R.anglesToTry(2, "", 5).at(-1), 5);                        // the material's ceiling when the limit is blank
-});
-
-test("blank angle ceiling follows what the end teeth need, up to 10 deg", () => {
-  // 1/4 in in 6061: max chip 0.0508 needs 4.5 deg, inside the material's 5
-  assert.equal(R.angleCeilFor(5, 0.004, 0.0508), 5);
-  // 1/8 in: max chip 0.0254 needs 9.1 deg -> 9.25 + one step
-  assert.equal(R.angleCeilFor(5, 0.004, 0.0254), 9.5);
-  // 2 mm tool: needs 14.5 deg, stops at 10
-  assert.equal(R.angleCeilFor(5, 0.004, 0.016), 10);
-  // rule off, or no feed can reach it: the material's value
-  assert.equal(R.angleCeilFor(3, 0, 0.05), 3);
-  assert.equal(R.angleCeilFor(3, 0.004, 0.003), 3);
 });
 
 // Ring cut inside a hole, against a brute-force walk of the tool's edge: a point of the tool is in

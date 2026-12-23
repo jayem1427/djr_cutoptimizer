@@ -150,21 +150,22 @@ def main():
         print('--- verdict (Rough)\n' + v)
         check('verdict flags the trench round a post', 'trench its own width' in v and '8.65' in v, v)
         check('verdict moves the helix under the tool', 'Ø 15 → Ø 6.03 mm' in v and 'no post' in v, v)
-        check('verdict shows the end-tooth chip at or over its minimum', 'End teeth' in v and '(min 4.0)' in v, v)
+        check('verdict shows the end-tooth chip and the side force', 'End teeth' in v and 'not held to a minimum' in v and 'Side force' in v, v)
         check('verdict slows the ramp spindle to the max ramp speed', 'Ramp spindle' in v and '244 m/min' in v, v)
         rp = page.evaluate('(() => { const r = results[opKey(ops[idx])].ramp; return { n: r.n, vf: r.vf, angle: r.angle, end: r.endChip, chip: r.chip, peak: r.edge.peak, dia: r.dia }; })()')
-        check('ramp: end chip >= 4 um, angle <= 5 deg, rpm at the 244 m/min cap, load within 75 % of the force limit',
-              rp['end'] >= 0.004 - 1e-9 and rp['angle'] <= 5 and abs(rp['n'] - 12231) <= 1 and rp['peak'] <= 100 * 0.75 + 0.05, rp)
-        # blank Max ramp angle: the material's 5 deg, raised for a small tool's end teeth; a typed one is a hard stop
-        ac = page.evaluate("""(() => { const q = JSON.parse(JSON.stringify(ops[idx])); q.tool.D = 3.175; const L = readLimits();
-            const c = o => (rampLimits(o.p, o.L).Lo || {}).angleCeil;
-            return { quarter: c({ p: ops[idx], L }), eighth: c({ p: q, L }), typed: c({ p: q, L: Object.assign({}, L, { rampMax: 5 }) }) }; })()""")
-        check('angle ceiling: 5 deg for the 1/4 in, 9.5 for a 1/8 in, 5 when typed', ac == {'quarter': 5, 'eighth': 9.5, 'typed': 5}, ac)
-        # an op with no ramp spindle speed to write: the feed must feed the end teeth at the cutting rpm
+        check('ramp: 1.5 deg at the min ramp chip, rpm at the 244 m/min cap, load within 75 % of the force limit',
+              rp['angle'] == 1.5 and 0.65 * 0.0508 <= rp['chip'] < 0.65 * 0.0508 + 1e-3 and abs(rp['n'] - 12231) <= 1 and rp['peak'] <= 100 * 0.75 + 0.05, rp)
+        ac = page.evaluate("""(() => { const p = ops[idx], L = readLimits(), b = results[opKey(p)].opt.best, a = (x, q) => (rampCut(q || p, Object.assign({}, L, x), b) || {}).angle;
+            const q = JSON.parse(JSON.stringify(p)); q.rampSrc.angle = null;
+            return [a({ rampMax: 1 }), a({ rampMax: 5 }), a({}, q)]; })()""")
+        check('ramp angle: a lower Max ramp angle wins, a higher one changes nothing, an angle Fusion holds stays', ac == [1, 1.5, 2], ac)
+        hm = page.evaluate("""(() => { const p = ops[idx], L = Object.assign({}, readLimits(), { hmMin: 0.03 }), r = rampCut(p, L, results[opKey(p)].opt.best); return r.skip || r.edge.hm; })()""")
+        check('ramp: the average chip clears Min chip thickness', isinstance(hm, float) and hm >= 0.03 * 0.999, hm)
+        # an op with no ramp spindle speed to write: the feed must keep the min ramp chip at the cutting rpm
         nr = page.evaluate("""(() => { const p = JSON.parse(JSON.stringify(ops[idx])); p.rampSrc.n = null;
             const L = readLimits(), b = results[opKey(ops[idx])].opt.best, r = rampCut(p, L, b);
-            return r.skip ? { skip: r.skip } : { n: r.n, bn: b.n, end: RampPlan.endChip(RampPlan.rampFz(r.vf, b.n, toolOf(p, L).z), r.angle), noRpm: r.noRpm }; })()""")
-        check('no ramp rpm parameter: the ramp is fed for the cutting rpm, or refused', 'skip' in nr or (nr['n'] == nr['bn'] and nr['end'] >= 0.004 - 1e-9 and nr['noRpm'] == 244), nr)
+            return r.skip ? { skip: r.skip } : { n: r.n, bn: b.n, chip: RampPlan.rampFz(r.vf, b.n, toolOf(p, L).z), noRpm: r.noRpm }; })()""")
+        check('no ramp rpm parameter: the ramp is fed for the cutting rpm, or refused', 'skip' in nr or (nr['n'] == nr['bn'] and nr['chip'] >= 0.65 * 0.0508 - 1e-9 and nr['noRpm'] == 244), nr)
         # a refused ramp keeps its chip when the spindle speed changes
         held = page.evaluate("""(() => { const p = ops[idx], b = { n: p.op.n * 1.5 };
             const q = JSON.parse(JSON.stringify(p)); q.rampSrc.n = null;
@@ -172,13 +173,13 @@ def main():
         check('a ramp left alone holds its rpm, or scales its feed with the new rpm',
               held['own'] == {'rampN': held['n']} and abs(held['scaled'].get('rampVf', 0) - held['vf'] * 1.5) < 1e-6, held)
         # force-bound: the helix stays inside 75 % of the force limit, going narrower if it must
-        page.fill('#Fmax', '60')
+        page.fill('#Fmax', '15')
         page.press('#Fmax', 'Tab')
         page.wait_for_timeout(1200)
         fb = page.evaluate('(() => { const r = results[opKey(ops[idx])].ramp || {}; return { skip: r.skip, peak: r.edge && r.edge.peak, dia: r.dia, narrowed: !!r.narrowed, end: r.endChip }; })()')
-        print('--- Fmax 60 ramp', fb)
-        check('Fmax 60: a narrower helix carries the ramp inside 75 % of the force limit',
-              not fb['skip'] and fb['peak'] <= 45.05 and fb['narrowed'] and fb['dia'] < 6.0 and fb['end'] >= 0.004 - 1e-9, fb)
+        print('--- Fmax 15 ramp', fb)
+        check('Fmax 15: a narrower helix carries the ramp inside 75 % of the force limit',
+              not fb['skip'] and fb['peak'] <= 11.3 and fb['narrowed'] and fb['dia'] < 6.0, fb)
         page.fill('#Fmax', '100')
         page.press('#Fmax', 'Tab')
         page.wait_for_timeout(1200)

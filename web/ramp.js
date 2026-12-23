@@ -19,24 +19,9 @@
   "use strict";
 
   const RAD = Math.PI / 180;
-  const ANGLE_STEP = 0.25;            // degrees between the ramp angles tried
-  const ANGLE_MAX = 15;               // never suggest a steeper helix than this
-  const ANGLE_MIN = 0.5;              // never suggest a shallower helix than this
-  /* Max ramp angle when the limit is blank and the material gives none: tool makers quote 1 to 3
-     degrees for ferrous work (3 to 10 for non-ferrous, which the material table carries). */
-  const ANGLE_CEIL_DEFAULT = 3;
-  /* Steepest angle a blank Max ramp angle may reach when the end teeth need more than the
-     material's value (tool makers quote 3 to 10 deg for non-ferrous). */
-  const ANGLE_NEED_MAX = 10;
-  /* The angle ceiling with Max ramp angle blank: the material's value (base), raised as far as the
-     end teeth need to take endMin inside the thickest feed per tooth allowed (fzTop, mm), one
-     step spare, never past ANGLE_NEED_MAX. */
-  function angleCeilFor(base, endMin, fzTop){
-    if(!(endMin > 0) || !(fzTop > 0) || endMin >= fzTop) return base;
-    const need = Math.asin(endMin / fzTop) * 180 / Math.PI;
-    if(need <= base) return base;
-    return Math.max(base, Math.min(ANGLE_NEED_MAX, Math.ceil(need / ANGLE_STEP) * ANGLE_STEP + ANGLE_STEP));
-  }
+  /* The angle every helix gets, entry ramps and bores alike: the top of the 1 to 1.5 deg a machinist
+     gives for ramps. A shop rule, not a model result. */
+  const HELIX_ANGLE = 1.5;
   /* Deepest slot one lap of the helix may cut, as a share of the tool diameter: the chips of a
      full-width slot have to climb out of a closed hole. */
   const PITCH_MAX_D = 0.5;
@@ -69,21 +54,6 @@
     return out;
   }
 
-  /* Ramp angles to try: every ANGLE_STEP from ANGLE_MIN up to maxAngle (blank =
-     ANGLE_CEIL_DEFAULT), plus the operation's own angle if it is inside that range. A steeper
-     angle than maxAngle is never kept: it comes down. maxAngle null = the angle can't be
-     changed, so only the current one is tried. */
-  function anglesToTry(current, maxAngle, ceil) {
-    if (!pos(current)) return [];
-    if (maxAngle === null) return [current];
-    const top = Math.min(pos(maxAngle) ? maxAngle : pos(ceil) ? ceil : ANGLE_CEIL_DEFAULT, ANGLE_MAX);
-    const out = [];
-    for (let a = ANGLE_MIN; a < top - 1e-9; a += ANGLE_STEP) out.push(Math.round(a * 1000) / 1000);
-    out.push(Math.round(top * 1000) / 1000);
-    if (current < top - 1e-9 && current >= ANGLE_MIN && !out.some(a => Math.abs(a - current) < 1e-9)) out.push(current);
-    return out.sort((x, y) => x - y);
-  }
-
   /* Deepest slot one helix lap may cut for a tool of diameter D. */
   function maxPitch(D) { return pos(D) ? PITCH_MAX_D * D : NaN; }
 
@@ -103,21 +73,6 @@
     return out.length ? out : null;
   }
 
-  /* Pick the ramp angle that descends fastest inside the limits.
-     evalAngle(angle) -> { vf } (centre feed, mm/min) or null when that angle isn't feasible.
-     Ties within 1 % keep the shallower angle (easier on the tool for the same time).
-     Returns { angle, vf, descent, result } or null when no angle works. */
-  function chooseAngle(current, maxAngle, evalAngle, ceil) {
-    let best = null;
-    for (const a of anglesToTry(current, maxAngle, ceil)) {
-      const r = evalAngle(a);
-      if (!r || !pos(r.vf)) continue;
-      const d = descent(r.vf, a);
-      if (!best || d > best.descent * 1.01) best = { angle: a, vf: r.vf, descent: d, result: r };
-    }
-    return best;
-  }
-
   /* Share of a helix's metal the end teeth cut (the side teeth cut the rest), for a tool of
      diameter D on a helix of centre diameter dia: tool area over the area the tool sweeps. With no
      post left (dia <= D) that is (D / hole)^2; it does not depend on the angle. */
@@ -127,12 +82,9 @@
     return Math.min(1, D * D / ((D + dia) * (D + dia) - post * post));
   }
 
-  /* Chip each end tooth takes (mm): how far the tool goes down between two teeth. Under the edge's
-     own sharpness the end face ploughs instead of cutting, and aluminium welds to it. */
+  /* Chip each end tooth takes (mm): how far the tool goes down between two teeth. Shown, not
+     limited: under the edge's own sharpness the end face rubs, so air or coolant has to reach it. */
   function endChip(fz, angle) { return pos(fz) && pos(angle) ? fz * Math.sin(angle * RAD) : NaN; }
-
-  /* Feed per tooth (mm) that gives the end teeth a chip of endMin at this angle. */
-  function fzForEndChip(endMin, angle) { return pos(endMin) && pos(angle) ? endMin / Math.sin(angle * RAD) : 0; }
 
   /* The helix diameters to write for a tool of diameter D and corner radius r (mm):
      { dia, minDia }, rounded to 0.01 mm. */
@@ -143,8 +95,8 @@
     return { dia, minDia: Math.min(dia, r2(D * HELIX_MIN_D)) };
   }
 
-  /* Narrower helixes to fall back on, widest first, when the load limits can't carry the full one
-     at an angle that feeds the end teeth: a narrower helix cuts less deep per lap at the same angle. */
+  /* Narrower helixes to fall back on, widest first, when the load limits can't carry the full
+     one: a narrower helix cuts less deep per lap at the same angle. */
   function helixSteps(D, r) {
     const h = helixFor(D, r);
     if (!h) return [];
@@ -197,16 +149,6 @@
   /* The ramp's thickest chip: its feed per tooth, from the programmed (centre) feed vf at rpm n, z flutes. */
   function rampFz(vf, n, z) { return pos(vf) && pos(n) && pos(z) ? vf / (n * z) : NaN; }
 
-  /* The ramp feed to write. vf = the fastest feed inside the limits (its chip is already at or above
-     chipMin). It is held to the cutting feed, except where that would thin the chip under chipMin:
-     then the feed that just makes chipMin is used. */
-  function capRampFeed(vf, cutVf, chipMin, n, z) {
-    if (!pos(vf)) return NaN;
-    if (!pos(cutVf) || vf <= cutVf) return vf;
-    const floor = pos(chipMin) && pos(n) && pos(z) ? chipMin * n * z : 0;
-    return Math.min(vf, Math.max(cutVf, floor));
-  }
-
   /* Fastest centre feed (mm/min) the machine can hold round a helix of centre diameter dia (mm)
      with accel mm/s² of axis acceleration: a circle at v mm/s needs v² / (dia/2) towards its
      centre. accel blank = no cap (Infinity). */
@@ -221,8 +163,8 @@
   /* Minutes to ramp down depth mm at a given descent rate. */
   function rampMinutes(depth, descentRate) { return pos(depth) && pos(descentRate) ? depth / descentRate : NaN; }
 
-  return { ANGLE_STEP, ANGLE_MAX, ANGLE_MIN, ANGLE_CEIL_DEFAULT, ANGLE_NEED_MAX, angleCeilFor, PITCH_MAX_D, RAMP_CHIP_FRAC, LOAD_FRAC, HELIX_D, HELIX_MIN_D,
-    ringCut, OPEN_PITCH_D, OPEN_CHIP_X, endShare, endChip, fzForEndChip, helixFor, helixSteps, holeShape, rpmForSpeed,
-    maxPitch, minRampChip, evacuationRisk, pitch, descent, diameters, anglesToTry, chooseAngle,
-    minChipAtFullFeed, rampFz, capRampFeed, accelFeedCap, machineCompliance, rampMinutes };
+  return { HELIX_ANGLE, PITCH_MAX_D, RAMP_CHIP_FRAC, LOAD_FRAC, HELIX_D, HELIX_MIN_D,
+    ringCut, OPEN_PITCH_D, OPEN_CHIP_X, endShare, endChip, helixFor, helixSteps, holeShape, rpmForSpeed,
+    maxPitch, minRampChip, evacuationRisk, pitch, descent, diameters,
+    minChipAtFullFeed, rampFz, accelFeedCap, machineCompliance, rampMinutes };
 });
