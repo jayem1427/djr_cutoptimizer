@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.15.0 — 2026-12-22
+
+**Open Ø is removed from bores.** Every bore is worked out as cut from solid. Other results are the same as v0.14.0.
+
 ## v0.14.0 — 2026-12-22
 
 **Entry ramps follow the same gentle rule as bores.** An adaptive's or pocket's helical entry gets 1.5° and the slowest feed that keeps the *Min ramp chip*. Before, it got the fastest descent that fit, about 5° in aluminium. **Results change for every helical entry ramp**: side force drops and the ramp takes longer. The helix still moves under the tool, so no post is left.

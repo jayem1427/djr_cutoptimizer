@@ -157,23 +157,16 @@ test("helix to write: just under the tool less its corner radii, no post", () =>
   assert.equal(R.rpmForSpeed("", 6.35), Infinity);
 });
 
-// Ring cut inside a hole, against a brute-force walk of the tool's edge: a point of the tool is in
-// metal when it is outside the open hole.
-test("ringCut: wrap inside an open hole matches a walk round the tool", () => {
-  for (const [D, hole, open] of [[6.35, 9.6, 8.4], [6.35, 10, 9.6], [6.35, 30, 25]]) {
-    const r = D / 2, e = hole / 2 - r, N = 200000;
-    let inCut = 0, sum = 0, max = 0;
+// Finishing circle inside a hole, against a brute-force walk of the tool's edge.
+test("finishChip matches a walk round the tool", () => {
+  for (const [D, hole, fin] of [[6.35, 10, 0.2], [6.35, 9.6, 0.6], [6.35, 30, 2.5]]) {
+    const r = D / 2, e = hole / 2 - r, N = 100000;
+    let max = 0;
     for (let i = 0; i < N; i++) {
-      const a = Math.PI * i / N;                                      // 0 = the wall, half the tool
-      if (Math.hypot(e + r * Math.cos(a), r * Math.sin(a)) <= open / 2) continue;
-      inCut++; sum += Math.sin(a); max = Math.max(max, Math.sin(a));
+      const a = Math.PI * i / N;
+      if (Math.hypot(e + r * Math.cos(a), r * Math.sin(a)) > hole / 2 - fin) max = Math.max(max, Math.sin(a));
     }
-    const c = R.ringCut(D, hole, open);
-    near(c.max, max, 1e-3, `max chip share ${hole}/${open}`);
-    near(c.mean, sum / inCut, 1e-3, `mean chip share ${hole}/${open}`);
-    near(c.ae, r * (1 - Math.cos(Math.PI * inCut / N)), 1e-3, `ae ${hole}/${open}`);
+    near(R.finishChip(D, hole, fin), max, 1e-3, `${hole} less ${fin}`);
   }
-  assert.equal(R.ringCut(6.35, 30, 7), null);                          // ring wider than the tool: a post
-  assert.equal(R.ringCut(6.35, 10, 6), null);                          // tool doesn't fit
-  assert.equal(R.ringCut(6.35, 9.6, 9.6), null);                       // nothing to cut
+  assert.ok(Number.isNaN(R.finishChip(6.35, 6, 0.2)));                 // tool doesn't fit
 });

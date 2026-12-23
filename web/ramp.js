@@ -120,22 +120,15 @@
      vc blank = no cap (Infinity). */
   function rpmForSpeed(vc, D) { return pos(vc) && pos(D) ? vc * 1000 / (Math.PI * D) : Infinity; }
 
-  /* A tool of diameter D on a circle that opens a hole of diameter open to diameter hole. Inside a
-     hole it wraps further round than on a straight wall. { ae, max, mean }: the straight-wall
-     stepover with the same wrap (mm), and the thickest and average chip as shares of the feed per
-     tooth. null when there is nothing to cut, the tool doesn't fit the open hole, or the ring is
-     wider than the tool (it would leave a post). */
-  function ringCut(D, hole, open) {
-    if (!pos(D) || !pos(open) || open < D || !(hole > open + 1e-9)) return null;
-    const r = D / 2, R = hole / 2, e = R - r, o = open / 2;
-    if (R - D > o + 1e-9) return null;
-    const c = Math.max(-1, Math.min(1, (o * o - r * r - e * e) / (2 * r * e)));
-    return { ae: r * (1 - c), max: c <= 0 ? 1 : Math.sqrt(1 - c * c), mean: (1 - c) / Math.acos(c) };
+  /* Thickest chip, as a share of the feed per tooth, when a tool of diameter D takes fin (mm) off the
+     wall of a hole finished to diameter hole. Inside a hole the tool wraps further round than on a
+     straight wall, so the chip is thicker than the stepover suggests. */
+  function finishChip(D, hole, fin) {
+    const r = D / 2, R = hole / 2, e = R - r;
+    if (!pos(D) || !(e > 0) || !pos(fin)) return NaN;
+    const c = ((R - fin) * (R - fin) - r * r - e * e) / (2 * r * e);
+    return c <= 0 ? 1 : c >= 1 ? 0 : Math.sqrt(1 - c * c);
   }
-
-  /* An open hole: depth per turn as a share of D, and how many times the min average chip the
-     helix takes. The end teeth only touch a thin ring there. */
-  const OPEN_PITCH_D = 0.04, OPEN_CHIP_X = 2;
 
   /* Machines rarely reach the programmed feed on adaptive paths: acceleration and jerk limits
      slow every arc and direction change. If the machine only reaches pct % of the feed, the
@@ -164,7 +157,7 @@
   function rampMinutes(depth, descentRate) { return pos(depth) && pos(descentRate) ? depth / descentRate : NaN; }
 
   return { HELIX_ANGLE, PITCH_MAX_D, RAMP_CHIP_FRAC, LOAD_FRAC, HELIX_D, HELIX_MIN_D,
-    ringCut, OPEN_PITCH_D, OPEN_CHIP_X, endShare, endChip, helixFor, helixSteps, holeShape, rpmForSpeed,
+    finishChip, endShare, endChip, helixFor, helixSteps, holeShape, rpmForSpeed,
     maxPitch, minRampChip, evacuationRisk, pitch, descent, diameters,
     minChipAtFullFeed, rampFz, accelFeedCap, machineCompliance, rampMinutes };
 });
