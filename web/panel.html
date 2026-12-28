@@ -264,7 +264,9 @@ canvas{ display:block; width:100%; height:128px; }
           <div class="r" title="Share of the programmed feed your machine really reaches on adaptive paths. Acceleration and jerk limits slow every arc and direction change, and the chip gets thinner there. The min chip must still hold at this feed. Blank = the full feed is reached."><label for="feedReach">Feed actually reached</label><div class="box"><input id="feedReach" class="num" inputmode="decimal"><span>%</span></div></div>
           <div class="grp">Cut</div>
           <div class="r" title="Largest stepover the optimizer may choose, as a share of the tool diameter. It doesn't apply to slots or to a stepover you keep. On adaptives it also stays under Fusion's own cap. Adaptive clearing is meant to run light and fast; 40% is a common upper end."><label for="aePct">Max stepover</label><div class="box"><input id="aePct" class="num" inputmode="decimal"><span>% Ø</span></div></div>
-          <div class="r" title="How far the tool may bend at the peak force, from its stickout and diameter (plus the machine, when Machine stiffness is set). Blank = 1% of the tool diameter (shown in grey): enough for roughing, and it keeps the bending stress far from what breaks carbide."><label for="deflMax" id="deflLbl">Max tool deflection</label><div class="box"><input id="deflMax" class="num" inputmode="decimal"><span>mm</span></div></div>
+          <div class="r" title="How far the tool may bend at the peak force, from its stickout and diameter (plus the machine, when Machine stiffness is set). Blank = no fixed limit on a roughing pass that leaves radial stock (the share-of-stock row below limits it); otherwise 1% of the tool diameter."><label for="deflMax" id="deflLbl">Max tool deflection</label><div class="box"><input id="deflMax" class="num" inputmode="decimal"><span>mm</span></div></div>
+          <div class="r" title="Highest bending stress in the tool where it leaves the holder, at the peak force: stress = 32 x force x stickout / (pi x (0.8 x diameter)^3). One number that is right for every diameter and stickout: a thin or long tool gets less force. Carbide breaks in bending at roughly 3000 to 4000 MPa. Blank = 300 MPa; 0 = off."><label for="stressMax" id="stressLbl">Max tool bending stress</label><div class="box"><input id="stressMax" class="num" inputmode="decimal"><span>MPa</span></div></div>
+          <div class="r" title="On a roughing pass, how far the tool may bend as a share of the radial stock that pass leaves for finishing, so a bent tool can't cut into the finished wall. Blank = 50%; 0 = off. It needs a radial stock to leave on the operation."><label for="deflStockPct" id="deflStockLbl">Rough deflection, share of stock</label><div class="box"><input id="deflStockPct" class="num" inputmode="decimal"><span>%</span></div></div>
           <div class="r" title="Lowest cutting (surface) speed at the tool's edge. Blank = no lower limit."><label for="vcMin">Min cutting speed</label><div class="box"><input id="vcMin" class="num" inputmode="decimal"><span>m/min</span></div></div>
           <div class="r" title="Highest cutting (surface) speed at the tool's edge. It caps the rpm on large tools. Blank = no upper limit."><label for="vcMax">Max cutting speed</label><div class="box"><input id="vcMax" class="num" inputmode="decimal"><span>m/min</span></div></div>
           <div class="r" title="Average chip below which the edge rubs instead of cutting. Blank = the typical rubbing threshold for the material (shown in grey)."><label for="hmMin" id="hmLbl">Min chip thickness</label><div class="box"><input id="hmMin" class="num" inputmode="decimal"><span>mm</span></div></div>
@@ -393,9 +395,9 @@ const MATERIALS = {
 const E_CARBIDE = 600000;   // N/mm², solid carbide (same as the calculator)
 const DEFAULT_MAT = "Aluminium (wrought)";
 const VERSION = "0.15.0";
-const LIMIT_FIELDS = ["Fmax","slopeMax","hexMax","hmMin","nmax","aePct","vfmax","deflMax","vcMin","vcMax","helixDefault","pmax","tmax","eta","deflFinish","clearance","feedReach","rampMax","rampChipMin","rampVc","tir","stiffness","accelMax","roughAeMin","roughChipMin","boreFinish"];
+const LIMIT_FIELDS = ["Fmax","slopeMax","hexMax","hmMin","nmax","aePct","vfmax","deflMax","vcMin","vcMax","helixDefault","pmax","tmax","eta","deflFinish","clearance","feedReach","rampMax","rampChipMin","rampVc","tir","stiffness","accelMax","roughAeMin","roughChipMin","boreFinish","stressMax","deflStockPct"];
 const DEFAULT_LIMITS = { Fmax:30, slopeMax:2.5, hexMax:"", hmMin:"", nmax:24000, aePct:40, vfmax:"", deflMax:"", vcMin:"", vcMax:"", helixDefault:45, pmax:1.5, tmax:0.6, eta:0.8,
-  deflFinish:0.01, clearance:0.05, feedReach:"", rampMax:"", rampChipMin:"", rampVc:"", tir:"", stiffness:"", accelMax:"", roughAeMin:"", roughChipMin:"", boreFinish:"" };
+  deflFinish:0.01, clearance:0.05, feedReach:"", rampMax:"", rampChipMin:"", rampVc:"", tir:"", stiffness:"", accelMax:"", roughAeMin:"", roughChipMin:"", boreFinish:"", stressMax:"", deflStockPct:"" };
 const DEFAULT_CLEARANCE = 0.05;
 const WORKING = "__working";          // auto-saved working limits; hidden from the profile list
 const STEP = 0.1;
@@ -535,11 +537,32 @@ function stickoutFor(p){
 /* The deflection limit for one op: Max tool deflection (blank = 1% of the tool diameter), tightened to
    Finish deflection on finish passes. */
 const DEFL_AUTO_FRAC = 0.01;
+const STRESS_AUTO = 300;        // MPa, about a tenth of carbide's bending strength
+const DEFL_STOCK_AUTO = 50;     // % of the radial stock a roughing pass leaves
 function deflAuto(p){ return DEFL_AUTO_FRAC * p.tool.D; }
-function deflLimit(p, L){
-  const v = Math.min(L.deflMax > 0 ? L.deflMax : deflAuto(p), isFinish(p) && L.deflFinish > 0 ? L.deflFinish : Infinity);
-  return isFinite(v) ? v : undefined;
+function stressLimit(L){ return L.stressMax === 0 ? 0 : L.stressMax > 0 ? L.stressMax : STRESS_AUTO; }
+/* Force that puts the given bending stress (MPa) at the holder: sigma = 32·F·L / (pi·d^3), d = 0.8·D. */
+function stressForce(sigma, D, so){ return sigma * Math.PI * Math.pow(0.8 * D, 3) / (32 * so); }
+function bendingStress(F, D, so){ return 32 * F * so / (Math.PI * Math.pow(0.8 * D, 3)); }
+/* Radial stock a roughing pass leaves for finishing; 0 when it leaves none or it can't be read. */
+function ownRadialStock(p){
+  if(isFinish(p) || p.stockOn === false || !p.stock || typeof p.stock !== "object") return 0;
+  return p.stock.radial > 0 ? p.stock.radial : 0;
 }
+/* The deflection limit for one op and where it comes from: the typed Max tool deflection, the share of
+   the stock a roughing pass leaves, Finish deflection on finish passes; lowest wins. With neither of
+   the first two, 1% of the tool diameter stands in. */
+function deflLimitOf(p, L){
+  const c = [], fin = isFinish(p);
+  if(L.deflMax > 0) c.push([L.deflMax, "max"]);
+  const pct = L.deflStockPct === 0 ? 0 : L.deflStockPct > 0 ? L.deflStockPct : DEFL_STOCK_AUTO, st = ownRadialStock(p);
+  if(pct > 0 && st > 0) c.push([st * pct / 100, "stock"]);
+  if(fin && L.deflFinish > 0) c.push([L.deflFinish, "finish"]);
+  if(!c.some(x => x[1] !== "finish")) c.push([deflAuto(p), "auto"]);
+  c.sort((x, y) => x[0] - y[0]);
+  return c.length ? { v:c[0][0], src:c[0][1] } : { v:undefined, src:null };
+}
+function deflLimit(p, L){ return deflLimitOf(p, L).v; }
 function clearanceOf(L){ return L.clearance >= 0 ? L.clearance : DEFAULT_CLEARANCE; }
 
 function effLimits(p, L){
@@ -551,14 +574,20 @@ function effLimits(p, L){
   if(L.usePow && L.pmax){ o.Pmax = L.pmax; o.eta = L.eta || 1; }
   if(L.tmax > 0){ o.Tmax = L.tmax; o.eta = L.eta || 1; }
   if(L.tir > 0) o.tir = L.tir;
-  const dl = deflLimit(p, L);
-  if(dl > 0){
-    const Fd = dl / deflection(1, p.tool.D, stickoutFor(p).so);
-    if(!(o.Fmax > 0) || Fd < o.Fmax){ o.Fmax = Fd; o.deflBinds = true; }
+  const dl = deflLimitOf(p, L), so = stickoutFor(p).so;
+  if(dl.v > 0){
+    const Fd = dl.v / deflection(1, p.tool.D, so);
+    if(!(o.Fmax > 0) || Fd < o.Fmax){ o.Fmax = Fd; o.deflBinds = true; o.deflSrc = dl.src; }
+  }
+  const sg = stressLimit(L);
+  if(sg > 0){
+    const Fs = stressForce(sg, p.tool.D, so);
+    if(!(o.Fmax > 0) || Fs < o.Fmax){ o.Fmax = Fs; o.deflBinds = false; o.stressBinds = true; }
   }
   return o;
 }
-function limitName(key, Lo){ return key === "force" && Lo.deflBinds ? "deflection" : key === "forceFull" && Lo.deflBinds ? "deflection at full width" : (CutOpt.LIMIT_LABEL[key] || key); }
+function capName(Lo){ return Lo.stressBinds ? "tool bending stress" : Lo.deflBinds ? (Lo.deflSrc === "stock" ? "deflection (share of stock to leave)" : "deflection") : ""; }
+function limitName(key, Lo){ const c = capName(Lo); return c && key === "force" ? c : c && key === "forceFull" ? c + " at full width" : (CutOpt.LIMIT_LABEL[key] || key); }
 
 /* ---------- profiles (Python JSON file in Fusion, localStorage elsewhere) ---------- */
 const LKEY = "djr-cutopt-profiles";
@@ -936,8 +965,8 @@ function optimizeOp(p, L, bulk){
   const Lo = effLimits(p, L);
   try{
     const r = CutOpt.optimize(t, Lo, opts);
-    if(r.ok){ r.best.bindLabel = limitName(r.best.bind, Lo); r.best.defl = deflection(r.best.peak, t.D, stickoutFor(p).so); }
-    else if(Lo.deflBinds && r.reason) r.reason = r.reason.replace(/cutting force limit/g, "deflection limit");
+    if(r.ok){ r.best.bindLabel = limitName(r.best.bind, Lo); r.best.defl = deflection(r.best.peak, t.D, stickoutFor(p).so); r.best.stress = bendingStress(r.best.peak, t.D, stickoutFor(p).so); }
+    else if(capName(Lo) && r.reason) r.reason = r.reason.replace(/cutting force limit/g, capName(Lo) + " limit");
     return r;
   }
   catch(e){ return { ok:false, reason:"Optimizer error: " + (e && e.message || e) }; }
@@ -993,8 +1022,8 @@ function failHtml(p, opt, L){
   const r = opt.reason || "";
   if(!/^No feasible cut/.test(r)) return verdictHtml("No result", [esc(r)], [], "bad");
   const lim = (r.match(/the (.+?) limit forces/) || [])[1] || "", z = worksDepth(r), kp = keeps(p), fin = isFinish(p);
-  const defl = /deflection/.test(lim) || effLimits(p, L).deflBinds;
-  const field = defl ? (fin ? "Finish deflection" : "Max tool deflection") : (LIMIT_FIELD[lim] || "");
+  const Lf = effLimits(p, L), defl = /deflection/.test(lim) || Lf.deflBinds;
+  const field = /stress/.test(lim) || Lf.stressBinds ? "Max tool bending stress" : defl ? (Lf.deflSrc === "stock" ? "Rough deflection, share of stock" : Lf.deflSrc === "finish" ? "Finish deflection" : "Max tool deflection") : (LIMIT_FIELD[lim] || "");
   const floor = opt.floor === "roughChip" || /rough chip/.test(r), fix = [];
   if(z) fix.push(p.singleDepth ? `<b>A depth of ${esc(z)} mm or less works.</b> Give the operation multiple depths, or relax a limit.`
     : `<b>A stepdown of ${esc(z)} mm or less works.</b> Type it under Current, or untick <b>Keep stepdown</b>.`);
@@ -1147,8 +1176,11 @@ function renderChipAuto(){
   $("hexLbl").textContent = $("hexMax").value ? "Max chip thickness" : "Max chip thickness · auto";
   $("hmLbl").textContent = $("hmMin").value ? "Min chip thickness" : "Min chip thickness · auto";
   const oneD = mode === "one" || new Set(readable().map(q => q.tool.D)).size <= 1;
-  $("deflMax").placeholder = p && oneD ? g(deflAuto(p), 2) : "1% Ø";
-  $("deflLbl").textContent = $("deflMax").value ? "Max tool deflection" : "Max tool deflection · auto";
+  $("deflMax").placeholder = "none";
+  $("stressMax").placeholder = g(STRESS_AUTO, 3);
+  $("deflStockPct").placeholder = g(DEFL_STOCK_AUTO, 2);
+  $("stressLbl").textContent = $("stressMax").value ? "Max tool bending stress" : "Max tool bending stress · auto";
+  $("deflStockLbl").textContent = $("deflStockPct").value ? "Rough deflection, share of stock" : "Rough deflection, share of stock · auto";
 }
 
 function setCell(id, v, s){ $(id).textContent = typeof v === "string" ? v : g(v, s); }

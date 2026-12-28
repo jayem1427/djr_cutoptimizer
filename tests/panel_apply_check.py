@@ -101,12 +101,40 @@ def main():
         box = lambda: page.inner_text('#applybox') if page.is_visible('#applybox') else ''
         calls = lambda action: [d for a, d in page.evaluate('window.__calls') if a == action]
 
-        # --- blank Max tool deflection = 1% of the tool diameter, and it binds when force doesn't
-        check('auto deflection placeholder is 1% of D', page.get_attribute('#deflMax', 'placeholder') == '0.064',
-              page.get_attribute('#deflMax', 'placeholder'))
-        lo = page.evaluate("(() => { const L = Object.assign(readLimits(), { Fmax: 100000, deflMax: undefined }); const o = effLimits(ops[0], L);"
-                           " return { F: o.Fmax, binds: !!o.deflBinds, d: deflection(o.Fmax, ops[0].tool.D, stickoutFor(ops[0]).so) }; })()")
-        check('auto deflection turns into a force limit', lo['binds'] and abs(lo['d'] - 0.0635) < 1e-6, lo)
+        # --- tool caps: bending stress (blank = 300 MPa), rough deflection as a share of the stock left,
+        #     and 1% of the diameter only when a pass has neither a typed limit nor stock
+        check('stress and stock placeholders', page.get_attribute('#stressMax', 'placeholder') == '300'
+              and page.get_attribute('#deflStockPct', 'placeholder') == '50' and page.get_attribute('#deflMax', 'placeholder') == 'none',
+              [page.get_attribute('#' + i, 'placeholder') for i in ('stressMax', 'deflStockPct', 'deflMax')])
+        caps = page.evaluate("""(() => {
+          const base = Object.assign(readLimits(), { Fmax: 100000, deflMax: undefined, stressMax: undefined, deflStockPct: undefined });
+          const rough = Object.assign({}, ops[0], { operation: 'Rough caps', kind: 'adaptive', id: 'caps-r', stock: { radial: 0.2, axial: 0.2 }, stockOn: true });
+          const D = rough.tool.D, so = stickoutFor(rough).so, d = 0.8 * D;
+          const run = (p, L) => { const o = effLimits(p, Object.assign({}, base, L)); return { F: o.Fmax, defl: !!o.deflBinds, stress: !!o.stressBinds, src: o.deflSrc || null,
+            d: deflection(o.Fmax, D, so), s: 32 * o.Fmax * so / (Math.PI * d * d * d), name: limitName('force', o) }; };
+          return { fin: isFinish(rough), D,
+            stress: run(rough, { deflStockPct: 0, deflMax: 10 }),
+            stress150: run(rough, { deflStockPct: 0, deflMax: 10, stressMax: 150 }),
+            stock: run(rough, { stressMax: 0 }),
+            stock25: run(rough, { stressMax: 0, deflStockPct: 25 }),
+            typed: run(rough, { stressMax: 0, deflMax: 0.03 }),
+            noStock: run(Object.assign({}, rough, { stock: { radial: 0, axial: 0 } }), { stressMax: 0 }),
+            stockOff: run(Object.assign({}, rough, { stockOn: false }), { stressMax: 0 }),
+            lowForce: effLimits(rough, Object.assign({}, base, { Fmax: 1 })) };
+        })()""")
+        near = lambda x, y: abs(x - y) < 1e-6 * max(1.0, abs(y))
+        check('the synthetic op is a roughing pass', caps['fin'] is False, caps['fin'])
+        check('blank stress limit is 300 MPa at the holder', caps['stress']['stress'] and not caps['stress']['defl'] and near(caps['stress']['s'], 300)
+              and caps['stress']['name'] == 'tool bending stress', caps['stress'])
+        check('a typed stress limit is used', near(caps['stress150']['s'], 150) and near(caps['stress150']['F'] * 2, caps['stress']['F']), caps['stress150'])
+        check('rough deflection is half the radial stock left', caps['stock']['defl'] and caps['stock']['src'] == 'stock' and near(caps['stock']['d'], 0.1)
+              and 'stock' in caps['stock']['name'], caps['stock'])
+        check('a typed share of stock is used', near(caps['stock25']['d'], 0.05), caps['stock25'])
+        check('a typed deflection under the stock share wins', caps['typed']['src'] == 'max' and near(caps['typed']['d'], 0.03), caps['typed'])
+        check('no stock to leave falls back to 1% of D', caps['noStock']['src'] == 'auto' and near(caps['noStock']['d'], 0.01 * caps['D']), caps['noStock'])
+        check('stock to leave switched off counts as none', caps['stockOff']['src'] == 'auto', caps['stockOff'])
+        check('a lower force limit leaves the caps out of the name', caps['lowForce']['Fmax'] == 1 and not caps['lowForce'].get('deflBinds')
+              and not caps['lowForce'].get('stressBinds'), caps['lowForce'])
 
         # --- machine presets: fill the machine fields only, are saved, and show when edited
         page.evaluate("document.getElementById('more').open = true")

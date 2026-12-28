@@ -50,7 +50,7 @@ Tools and geometry are still assigned by hand in Fusion; the add-in only sets fe
 
 | Pass | Engagement | Deflection limit | Apply also sets |
 |---|---|---|---|
-| **Rough** | as above | Max tool deflection (1% of Ø when blank) | nothing else; stock to leave is unchanged |
+| **Rough** | as above | Max tool bending stress (300 MPa when blank), and half the radial stock the pass leaves (1% of Ø when it leaves none); a typed Max tool deflection also holds | nothing else; stock to leave is unchanged |
 | **Wall finish** | fixed: stepover = the radial stock the roughing leaves | Finish deflection (0.01 mm) | stock to leave **0 radial, 0.05 mm axial**: stays off the floor |
 | **Floor finish** | fixed: stepdown = the axial stock the roughing leaves | Finish deflection (0.01 mm) | stock to leave **0.05 mm radial, 0 axial**: stays off the walls |
 
@@ -149,7 +149,7 @@ The **Limits** section starts with **Machine**, **Profile** and **Material**, th
 | Limit | Default | What it means |
 |---|---|---|
 | Max stepover | 40% of Ø | The largest stepover the optimizer may choose; it doesn't touch a stepover you keep, or slots. On adaptives it also stays under Fusion's own cap (optimal load + load deviation ≤ 99% of Ø). Without it, generous force limits let the optimizer pick near full-width cuts. |
-| Max tool deflection | 1% of Ø when blank | Tool deflection at the peak force (see *How it works*). The blank default, 1% of the tool diameter (0.04 mm on a 4 mm tool, 0.06 mm on 6 mm), is a common roughing rule: at 4×D stickout it keeps the bending stress near 13% of carbide's rupture strength, far from fatigue. It mostly holds back small tools on long stickouts. Type a value to replace it. |
+| Max tool deflection | none when blank | A fixed limit on tool deflection at the peak force (see *How it works*), on top of the two rows below. Blank = no fixed limit on a roughing pass that leaves radial stock; a pass with neither gets 1% of the tool diameter. |
 | Min / Max cutting speed | none | The cutting (surface) speed window at the tool's edge, in m/min. The max caps the rpm on large tools. |
 | Min chip thickness | **auto** | Average chip h<sub>m</sub> below which the edge rubs. Blank uses the material table below; the value in use is shown in grey. |
 | Max chip thickness | **auto** | Max chip thickness h<sub>ex</sub>. Blank uses the material table below × tool Ø; the value in use is shown in grey. |
@@ -170,6 +170,8 @@ The **Limits** section starts with **Machine**, **Profile** and **Material**, th
 
 | Limit | Default | What it means |
 |---|---|---|
+| Max tool bending stress | 300 MPa when blank | Bending stress where the tool leaves the holder at the peak force: σ = 32·F·L / (π·(0.8·D)³). It becomes a force limit, F = σ·π·(0.8·D)³ / (32·L), so a thin or long tool gets less force. 300 MPa is about a tenth of what breaks carbide in bending (3000 to 4000 MPa); it is a chosen margin, not a measured one. 0 = off. **Experimental.** |
+| Rough deflection, share of stock | 50% when blank | On a roughing pass, tool deflection may be at most this share of the radial stock to leave on that operation, so a bent tool can't reach the finished wall. No radial stock to leave: 1% of Ø instead. 0 = off. **Experimental.** |
 | Finish deflection | 0.01 mm | Deflection limit for wall and floor finish passes (the tighter of this and Max tool deflection wins). |
 | Finish clearance | 0.05 mm | Stock a wall finish leaves on the floor, and a floor finish leaves on the walls. |
 

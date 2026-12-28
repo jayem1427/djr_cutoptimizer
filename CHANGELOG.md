@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased (branch experimental/stress-and-stock-caps, not installed)
+
+**Two tool caps replace the blank "1% of Ø" deflection rule on roughing.** Results change for roughing passes whose limit was deflection.
+
+- **Max tool bending stress** (blank = 300 MPa, 0 = off): force ≤ σ·π·(0.8·D)³ / (32·stickout). Applies to every pass.
+- **Rough deflection, share of stock** (blank = 50%, 0 = off): a roughing pass may bend the tool by at most that share of its own radial stock to leave. With no radial stock to leave, 1% of Ø still applies.
+- A typed *Max tool deflection* still holds; lowest limit wins. *Finish deflection* is unchanged.
+- 300 MPa and 50% are starting values the owner has not settled on. Checked in the panel's browser test only, not in Fusion.
+
 ## v0.15.0 — 2026-12-22
 
 **Open Ø is removed from bores.** Every bore is worked out as cut from solid. Other results are the same as v0.14.0.
