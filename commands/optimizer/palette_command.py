@@ -781,18 +781,21 @@ class OptimizerCommand:
                 return {'ok': False, 'reason': 'This tool has no flute count. Enter it on the card, then save again.'}
             guid = cam_mapping.tool_guid(_safe(lambda: op_tool.toJson()))
             doc_lib = _safe(lambda: cam.documentToolLibrary)
-            tool = (cls._library_tool(doc_lib, guid) if doc_lib is not None and guid else None) or op_tool
+            tool = cls._library_tool(doc_lib, guid) if doc_lib is not None and guid else None
+            if tool is None:
+                # op.tool is a copy: a preset added to it is never stored in the document.
+                return {'ok': False, 'reason': 'The preset wasn’t saved: this tool wasn’t found in the document’s '
+                                               'tool library, so there is nowhere to keep it.'}
             preset, created = cls._preset_on(tool, name)
             problems = cls._set_preset_values(preset, writes)
             if problems:
                 return {'ok': False, 'reason': 'The preset wasn’t saved: ' + '; '.join(problems)}
-            if doc_lib is not None and tool is not op_tool:
-                try:
-                    updated = doc_lib.update(tool)
-                except TypeError:
-                    updated = doc_lib.update(tool, False)
-                if updated is False:
-                    return {'ok': False, 'reason': 'The preset wasn’t saved: Fusion didn’t update the document’s tool library.'}
+            try:
+                updated = doc_lib.update(tool)
+            except TypeError:
+                updated = doc_lib.update(tool, False)
+            if updated is False:
+                return {'ok': False, 'reason': 'The preset wasn’t saved: Fusion didn’t update the document’s tool library.'}
             out = {'ok': True, 'name': name, 'created': created, 'saved': [f'{k} = {e}' for k, e, _, _ in writes]}
             if item.get('assign'):
                 fresh = _safe(lambda: op.tool)

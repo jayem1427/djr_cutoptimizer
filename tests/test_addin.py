@@ -213,6 +213,15 @@ def _cam_doc(name='Doc1'):
     return types.SimpleNamespace(products=types.SimpleNamespace(itemByProductType=lambda t: cam), cam=cam, name=name)
 
 
+def _in_library(cam, tool, guid='T-1'):
+    """Put the tool in the document tool library, where Fusion keeps what a preset is saved to."""
+    tool.toJson = lambda: json.dumps({'guid': guid})
+    library = types.SimpleNamespace(count=1, item=lambda i: tool, update=lambda t: True)
+    if cam is not None:
+        cam.documentToolLibrary = library
+    return library
+
+
 class _StuckParam(_Param):
     """A parameter Fusion accepts a write to without changing it."""
     @property
@@ -780,7 +789,10 @@ class Apply(unittest.TestCase):
         op = _fake_op('adaptive', name='Adaptive')
         op.tool.presets = _Presets()
         op.toolPreset = None
-        return op, self._select(op)['Adaptive']
+        in_lib = _in_library(None, op.tool)                  # before reading: the guid is part of the fp
+        cards = self._select(op)
+        _State.document.cam.documentToolLibrary = in_lib
+        return op, cards['Adaptive']
 
     def test_save_preset_and_assign(self):
         op, p = self._preset_op()
@@ -1231,7 +1243,9 @@ class Fingerprint(_Base):
     def test_preset_needs_a_flute_count(self):
         a = _fake_op(tool_rows=[('tool_diameter', '6 mm', 0.6)])
         a.tool.presets = _Presets()
-        p = self.read(_doc_with('A', a), a)['ops'][0]
+        doc = _doc_with('A', a)
+        _in_library(doc.cam, a.tool)
+        p = self.read(doc, a)['ops'][0]
         item = {'id': p['id'], 'name': 'x', 'doc': p['doc'], 'fp': p['fp'], 'values': {'n': 20000, 'vf': 5000}}
         for bad in ({}, {'z': 0}, {'z': True}):
             r = OptimizerCommand.save_preset(dict(item, **bad))
@@ -1541,6 +1555,15 @@ class SecondReview(_Base):
         self.assertEqual(r['applied'], 0, r)
         self.assertIn('changed in Fusion', r['results'][0]['reason'])
         self.assertEqual(self.speeds(op), ORIGINAL)
+
+    def test_preset_without_a_library_tool_is_not_reported_saved(self):
+        op = _fake_op()
+        op.tool.presets = _Presets()
+        p = self.read(_doc_with('A', op), op)['ops'][0]
+        r = OptimizerCommand.save_preset({'id': p['id'], 'name': 'x', 'values': {'n': 20000, 'vf': 5000}})
+        self.assertFalse(r['ok'], r)
+        self.assertIn('wasn’t saved', r['reason'])
+        self.assertEqual(op.tool.presets.items, [])
 
     def test_material_reaches_setups_that_share_a_name(self):
         a, b = _fake_op(name='A'), _fake_op(name='B')
