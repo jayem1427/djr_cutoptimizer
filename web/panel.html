@@ -170,6 +170,7 @@ canvas{ display:block; width:100%; height:128px; }
 .bt .q{ font-weight:400; }
 .bt .q.best{ font-weight:600; color:var(--ink); }
 .bt tr.open{ cursor:pointer; }
+.bt .free{ color:var(--warn); font-size:11px; line-height:1.2; padding-bottom:2px; }
 .sum{ display:flex; justify-content:space-between; gap:8px; color:var(--muted); margin-top:6px; }
 .sum b{ color:var(--ink); font-weight:600; }
 .sum .gain{ display:inline; color:var(--ink); }
@@ -263,6 +264,7 @@ canvas{ display:block; width:100%; height:128px; }
           <div class="r" title="Runout of the tool in the collet (total indicator reading). One tooth cuts that much more per tooth and one that much less, so the max chip must hold at feed per tooth + runout and the min chip at feed per tooth - runout. Blank = ignored."><label for="tir">Tool runout (TIR)</label><div class="box"><input id="tir" class="num" inputmode="decimal"><span>mm</span></div></div>
           <div class="r" title="Share of the programmed feed your machine really reaches on adaptive paths. Acceleration and jerk limits slow every arc and direction change, and the chip gets thinner there. The min chip must still hold at this feed. Blank = the full feed is reached."><label for="feedReach">Feed actually reached</label><div class="box"><input id="feedReach" class="num" inputmode="decimal"><span>%</span></div></div>
           <div class="grp">Cut</div>
+          <div class="r" title="Measured load divided by the panel’s force. It multiplies the material’s cutting force (kc1) everywhere: cuts, ramps, bores and graphs. Blank = 1."><label for="kcal">Force calibration</label><div class="box"><input id="kcal" class="num" inputmode="decimal" placeholder="1"><span>×</span></div></div>
           <div class="r" title="Largest stepover the optimizer may choose, as a share of the tool diameter. It doesn't apply to slots or to a stepover you keep. On adaptives it also stays under Fusion's own cap. Adaptive clearing is meant to run light and fast; 40% is a common upper end."><label for="aePct">Max stepover</label><div class="box"><input id="aePct" class="num" inputmode="decimal"><span>% Ø</span></div></div>
           <div class="r" title="How far the tool may bend at the peak force, from its stickout and diameter (plus the machine, when Machine stiffness is set). Blank = 1% of the tool diameter (shown in grey): enough for roughing, and it keeps the bending stress far from what breaks carbide."><label for="deflMax" id="deflLbl">Max tool deflection</label><div class="box"><input id="deflMax" class="num" inputmode="decimal"><span>mm</span></div></div>
           <div class="r" title="Lowest cutting (surface) speed at the tool's edge. Blank = no lower limit."><label for="vcMin">Min cutting speed</label><div class="box"><input id="vcMin" class="num" inputmode="decimal"><span>m/min</span></div></div>
@@ -276,6 +278,7 @@ canvas{ display:block; width:100%; height:128px; }
           <div class="r" title="Steepest helix angle you allow, on entry ramps and bores. Every helix gets 1.5 deg, or this when it is lower. Blank = 1.5 deg. An angle Fusion won't let the panel write stays as it is."><label for="rampMax">Max ramp angle</label><div class="box"><input id="rampMax" class="num" inputmode="decimal"><span>deg</span></div></div>
           <div class="r" title="Thinnest chip (feed per tooth) the side teeth may take on a helix. Thinner chips rub, heat the aluminium and weld it to the flutes. Blank = 65% of the material's max chip."><label for="rampChipMin">Min ramp chip</label><div class="box"><input id="rampChipMin" class="num" inputmode="decimal"><span>mm</span></div></div>
           <div class="r" title="Fastest cutting speed on a helix. The tool is buried full width with half of every turn in the cut, so it runs hotter than side milling: tool makers list ramps and slots at about 80% of the side-milling speed (244 m/min, 800 SFM, in aluminium). It sets the ramp spindle speed of an entry ramp and the spindle speed of a bore. Blank = the material's value, shown in grey; 0 = no cap."><label for="rampVc">Max ramp speed</label><div class="box"><input id="rampVc" class="num" inputmode="decimal"><span>m/min</span></div></div>
+          <div class="r" title="Ticked: entry ramps and bores run at the cutting speed instead of Max ramp speed, when every other helix rule still passes there. It saves the spindle speed changes."><span></span><label class="chk"><input type="checkbox" id="rampAtCut">Ramp at cutting speed</label></div>
           <div class="r" title="Stock a bore's roughing helix leaves on the wall for Fusion's finishing pass, a full-depth circle that cuts the hole to size. Without it the helix alone sets the hole size, and whatever the tool was pushed off stays on the wall. A bore with Finishing Passes off gets it switched on with this stepover; a bore that already has one keeps its own. Blank = 0.2 mm; 0 = leave the bore's finishing pass as it is."><label for="boreFinish">Bore finish pass</label><div class="box"><input id="boreFinish" class="num" inputmode="decimal"><span>mm</span></div></div>
           <div class="grp">Finish</div>
           <div class="r" title="Deflection limit for wall and floor finish passes. The tighter of this and Max tool deflection wins."><label for="deflFinish">Finish deflection</label><div class="box"><input id="deflFinish" class="num" inputmode="decimal"><span>mm</span></div></div>
@@ -393,9 +396,9 @@ const MATERIALS = {
 const E_CARBIDE = 600000;   // N/mm², solid carbide (same as the calculator)
 const DEFAULT_MAT = "Aluminium (wrought)";
 const VERSION = "0.15.0";
-const LIMIT_FIELDS = ["Fmax","slopeMax","hexMax","hmMin","nmax","aePct","vfmax","deflMax","vcMin","vcMax","helixDefault","pmax","tmax","eta","deflFinish","clearance","feedReach","rampMax","rampChipMin","rampVc","tir","stiffness","accelMax","roughAeMin","roughChipMin","boreFinish"];
+const LIMIT_FIELDS = ["Fmax","slopeMax","hexMax","hmMin","nmax","aePct","vfmax","deflMax","vcMin","vcMax","helixDefault","pmax","tmax","eta","deflFinish","clearance","feedReach","rampMax","rampChipMin","rampVc","tir","stiffness","accelMax","roughAeMin","roughChipMin","boreFinish","kcal"];
 const DEFAULT_LIMITS = { Fmax:30, slopeMax:2.5, hexMax:"", hmMin:"", nmax:24000, aePct:40, vfmax:"", deflMax:"", vcMin:"", vcMax:"", helixDefault:45, pmax:1.5, tmax:0.6, eta:0.8,
-  deflFinish:0.01, clearance:0.05, feedReach:"", rampMax:"", rampChipMin:"", rampVc:"", tir:"", stiffness:"", accelMax:"", roughAeMin:"", roughChipMin:"", boreFinish:"" };
+  deflFinish:0.01, clearance:0.05, feedReach:"", rampMax:"", rampChipMin:"", rampVc:"", tir:"", stiffness:"", accelMax:"", roughAeMin:"", roughChipMin:"", boreFinish:"", kcal:"", rampAtCut:false };
 const DEFAULT_CLEARANCE = 0.05;
 const WORKING = "__working";          // auto-saved working limits; hidden from the profile list
 const STEP = 0.1;
@@ -434,6 +437,7 @@ function setVal(id, v){ const el = $(id); el.value = v === undefined || v === nu
 /* The value a limit field takes for a number typed or stored; NaN = not allowed there. */
 function limitValue(id, v){
   if(id === "helixDefault" && !(v <= HELIX_MAX)) return NaN;
+  if(id === "kcal" && !(v >= 0.3 && v <= 5)) return NaN;
   if(id === "eta" && v > 1) return v <= 100 ? v / 100 : NaN;     // typed as a percentage
   return v;
 }
@@ -452,7 +456,7 @@ function commitLimit(id){
     el.value = prev;
     const lbl = document.querySelector(`label[for="${id}"]`);
     badEntry((lbl ? lbl.textContent : id).replace(" · auto", ""), text, prev,
-      id === "helixDefault" ? `0 to ${HELIX_MAX}` : id === "eta" ? "0 to 1, or a percentage" : "");
+      id === "helixDefault" ? `0 to ${HELIX_MAX}` : id === "eta" ? "0 to 1, or a percentage" : id === "kcal" ? "0.3 to 5" : "");
     return false;
   }
   setVal(id, out); goodEntry();
@@ -543,6 +547,7 @@ function setMachine(name){
 function readLimits(){
   const L = {}; LIMIT_FIELDS.forEach(k => L[k] = num(k));
   L.usePow = $("usePow").checked;
+  L.rampAtCut = $("rampAtCut").checked;
   return L;
 }
 function writeLimits(L){
@@ -554,6 +559,7 @@ function writeLimits(L){
     setVal(k, out);
   });
   $("usePow").checked = !!src.usePow;
+  $("rampAtCut").checked = !!src.rampAtCut;
 }
 /* A blank limit is stored as null: JSON drops undefined, and a missing key loads as the default. */
 function storedLimits(){ const L = readLimits(); LIMIT_FIELDS.forEach(k => { if(L[k] === undefined) L[k] = null; }); return L; }
@@ -561,6 +567,7 @@ function storedLimits(){ const L = readLimits(); LIMIT_FIELDS.forEach(k => { if(
 function etaOf(L){ const v = L.eta; return v > 0 && v <= 1 ? v : v > 1 && v <= 100 ? v / 100 : DEFAULT_LIMITS.eta; }
 function moreSummary(){
   const L = readLimits(), parts = [];
+  if(kcalOf(L) !== 1) parts.push(`force ×${plain(L.kcal, 3)}`);
   if(L.nmax) parts.push(`${f(L.nmax,0)} rpm`);
   if(L.aePct > 0) parts.push(`stepover ≤ ${f(L.aePct,0)}%`);
   if(L.vfmax) parts.push(`feed ≤ ${f(L.vfmax,0)}`);
@@ -569,6 +576,7 @@ function moreSummary(){
   if(L.rampMax > 0) parts.push(`ramp ≤ ${g(L.rampMax,2)}°`);
   if(L.rampChipMin > 0) parts.push(`ramp chip ≥ ${g(L.rampChipMin,2)}`);
   if(L.rampVc >= 0) parts.push(L.rampVc > 0 ? `ramp ≤ ${g(L.rampVc,3)} m/min` : "no ramp speed cap");
+  if(L.rampAtCut) parts.push("ramp at cutting speed");
   if(L.usePow && L.pmax) parts.push(`${g(L.pmax,2)} kW`);
   if(L.tmax > 0) parts.push(`${g(L.tmax,2)} N·m`);
   $("moresum").textContent = "More limits" + (parts.length ? ` · ${parts.join(" · ")}` : "");
@@ -682,9 +690,11 @@ function flutesFor(p){
 }
 /* A typed count that isn't the library's: said on the card and in the verdict. */
 function typedFlutes(p){ const f = flutesFor(p); return f.src === "typed" && f.z !== f.lib ? f : null; }
+/* The shop's force calibration: measured load over the model's. Blank = 1. */
+function kcalOf(L){ return L.kcal > 0 ? L.kcal : 1; }
 function toolOf(p, L){
   const { kc1, mc } = MATERIALS[materialFor(p)];
-  return { D:p.tool.D, z:flutesFor(p).z || 2, helix:helixFor(p, L).helix, kc1, mc, rake:0, kappa:90, fluteLen:p.tool.fluteLen };
+  return { D:p.tool.D, z:flutesFor(p).z || 2, helix:helixFor(p, L).helix, kc1: kc1 * kcalOf(L), mc, rake:0, kappa:90, fluteLen:p.tool.fluteLen };
 }
 /* Pass and geometry overrides belong to one operation of one document: two documents can hold the
    same setup, name and operation id. Keys without the separator are from older versions. */
@@ -699,8 +709,8 @@ function pruneOverrides(){
 }
 /* A typed stepover, stepdown or hole stands in for the value Fusion held when it was typed
    (`was`). When Fusion holds something else, the typed one is dropped. */
-const GEOM_KEYS = ["ae", "ap", "hole"];
-function fusionValue(p, k){ const v = k === "hole" ? (p.bore || {}).hole : (p.op || {})[k]; return v ?? null; }
+const GEOM_KEYS = ["ae", "ap", "hole", "depth"];
+function fusionValue(p, k){ const v = k === "hole" ? (p.bore || {}).hole : (p.op || {})[k === "depth" ? "ap" : k]; return v ?? null; }
 function geomOverride(p){
   const key = "geom:" + ovKey(p), o = overrides[key];
   if(!o) return {};
@@ -753,6 +763,14 @@ function roughStock(p){
   });
   return s;
 }
+/* Real depth: what a rough adaptive or pocket really cuts when the stock is shallower than its
+   stepdown. It is the ap of every calculation, counts as a kept stepdown and is never written. */
+function takesDepth(p){ return p.ok && (p.kind === "adaptive" || p.kind === "pocket") && !p.singleDepth && !isFinish(p); }
+function realDepth(p){
+  if(!takesDepth(p)) return undefined;
+  const v = geomOverride(p).depth;
+  return v > 0 && !(p.op.ap > 0 && v > p.op.ap + 1e-6) ? v : undefined;
+}
 function currentGeom(p){
   const o = geomOverride(p), ps = passFor(p);
   let ae = p.op.ae, ap = p.op.ap, from = "";
@@ -760,6 +778,8 @@ function currentGeom(p){
   if(ps === "floor"){ const s = roughStock(p).axial; if(s > 0){ ap = s; from = "ap"; } }
   if(isFinite(o.ae)) { ae = o.ae; if(from === "ae") from = ""; }
   if(isFinite(o.ap)) { ap = o.ap; if(from === "ap") from = ""; }
+  const d = realDepth(p);
+  if(d !== undefined) ap = d;
   /* A slot is as wide as the tool, whatever the pass, the roughing's stock or anything typed. */
   if(p.kind === "slot"){ ae = p.tool.D; if(from === "ae") from = ""; }
   return { ae, ap, from };
@@ -767,7 +787,7 @@ function currentGeom(p){
 /* What stays fixed for one op: finish passes keep both, slots keep the full width. */
 function keeps(p){
   const fin = isFinish(p);
-  return { ae: fin || p.kind === "slot" || $("keepAe").checked, ap: fin || $("keepAp").checked };
+  return { ae: fin || p.kind === "slot" || $("keepAe").checked, ap: fin || $("keepAp").checked || realDepth(p) !== undefined };
 }
 
 function currentCut(p, L){
@@ -883,8 +903,25 @@ function rampLimits(p, L, nmax){
   if(Lo.tir > 0 && Lo.hexMax - Lo.tir < Lo.rampChipFloor) return { skip: `with ${g(Lo.tir,2)} mm of runout no feed keeps every tooth between the min ramp chip (${g(chipMin,2)} mm) and the max chip (${g(Lo.hexMax,2)} mm)` };
   return { t, Lo, chipMin, runoutTight };
 }
-/* keep: on the helix Fusion holds now (the confirm box's helix option unticked). */
+/* Ramp at cutting speed: the same helix rules with Max ramp speed taken off. It is used only when
+   they all still pass at the cutting rpm on a helix no narrower; else today's answer stands, with
+   why in notCut. */
+const WELD_NOTE = "Welded ramps happened at 24,000 rpm: watch the chips.";
+const noSpeedCap = L => Object.assign({}, L, { rampVc: 0 });
+function notCutLine(why){
+  const lim = (String(why).match(/the (.+?) limit/) || [])[1];
+  return tip(`Not at cutting speed: ${esc(lim ? `the ${lim} limit` : why)}.`, why);
+}
 function rampCut(p, L, best, keep){
+  const slow = rampCutFit(p, L, best, keep);
+  if(!L.rampAtCut || !slow || slow.skip || !(slow.noRpm || slow.n < best.n - 0.5)) return slow;
+  const fast = rampCutFit(p, noSpeedCap(L), best, keep);
+  if(fast && !fast.skip && fast.n >= best.n - 0.5 && fast.dia >= slow.dia - 1e-6){ fast.atCut = true; return fast; }
+  slow.notCut = !fast || fast.skip ? (fast && fast.skip) || "no ramp fits there" : fast.n < best.n - 0.5 ? "Max acceleration" : "only a narrower helix fits";
+  return slow;
+}
+/* keep: on the helix Fusion holds now (the confirm box's helix option unticked). */
+function rampCutFit(p, L, best, keep){
   const first = rampCutAt(p, L, best, keep);
   if(keep || !first || !first.skip || !helixPlan(p, 1e-9)) return first;
   /* The full helix doesn't fit the load limits: go narrower. */
@@ -1002,6 +1039,17 @@ function currentBore(p, L){
 /* A bore cut from solid runs like an entry ramp: HELIX_ANGLE at the lightest feed. A helix wider than
    the tool leaves a post to trap chips and is refused. */
 function optimizeBore(p, L){
+  const slow = optimizeBoreFit(p, L);
+  if(!L.rampAtCut || !slow.ok) return slow;
+  const fast = optimizeBoreFit(p, noSpeedCap(L));
+  if(fast.ok && !fast.bore.slowed){
+    if(fast.best.n <= slow.best.n + 0.5) return slow;
+    fast.bore.atCut = true; return fast;
+  }
+  slow.bore.notCut = fast.ok ? "Max acceleration" : fast.reason;
+  return slow;
+}
+function optimizeBoreFit(p, L){
   const gm = boreGeom(p), D = p.tool.D;
   if(!(gm.hole > 0)) return { ok:false, plain:true, reason:"Hole diameter unknown. Enter it on the card (hole Ø)." };
   if(!(gm.dia > 0.01)) return { ok:false, plain:true, reason:`The Ø ${g(gm.hole,3)} mm hole${gm.stock ? " (less the stock to leave)" : ""} is no wider than the Ø ${g(D,3)} mm tool: there is no helix to optimize.` };
@@ -1025,10 +1073,12 @@ function optimizeBore(p, L){
     nominal: Math.min(15, gm.toNominal(angle)), angleChanged: Math.abs(angle - gm.angle) > 1e-6 } };
 }
 
-function optimizeOp(p, L, bulk){
+/* free: kept values to solve for after all ({ ae, ap }), for the comparison with the kept ones. */
+function optimizeOp(p, L, bulk, free){
   if(p.kind === "bore") return optimizeBore(p, L);
   const t = toolOf(p, L), { ae, ap } = currentGeom(p);
   const k = keeps(p), fin = isFinish(p);
+  if(free){ if(free.ae) k.ae = false; if(free.ap) k.ap = false; }
   const opts = { apMax: t.fluteLen || undefined, kind: p.kind, rough: !fin,
     roughAeFrac: L.roughAeMin >= 0 ? L.roughAeMin / 100 : undefined, roughHexFrac: L.roughChipMin >= 0 ? L.roughChipMin / 100 : undefined };
   /* Max stepover (% of D), and on an adaptive Fusion's own cap: optimal load + load deviation
@@ -1037,6 +1087,8 @@ function optimizeOp(p, L, bulk){
   if(L.aePct > 0) aeCaps.push(L.aePct / 100 * t.D);
   if(p.op.aeMax > 0) aeCaps.push(p.op.aeMax);
   opts.aeMax = Math.min(...aeCaps);
+  /* A freed stepdown only goes shallower: nothing says the stock is deeper than what it cuts now. */
+  if(free && free.ap) opts.apMax = Math.min(ap, t.fluteLen || ap);
   if(k.ae){ if(!(ae > 0)) return { ok:false, reason: fin ? "Finish stepover unknown. Enter it under Current (the stock left on the wall)." : "Stepover unknown. Enter it under Current, or untick Keep stepover." }; opts.aeLock = Math.min(ae, t.D); }
   /* A single-depth operation has no stepdown to optimize or write: its depth is always kept. */
   if(k.ap || p.singleDepth){ if(!(ap > 0)) return { ok:false, plain: !!p.singleDepth, reason: p.singleDepth ? "Single-depth operation: enter the cut depth under Current." : fin ? "Finish stepdown unknown. Enter it under Current." : "Stepdown unknown. Enter it under Current, or untick Keep stepdown." }; opts.apLock = ap; }
@@ -1049,6 +1101,32 @@ function optimizeOp(p, L, bulk){
     return r;
   }
   catch(e){ return { ok:false, reason:"Optimizer error: " + (e && e.message || e) }; }
+}
+
+/* A kept stepover or stepdown on a rough pass can hide a much faster cut (copied from another job):
+   solve again with it free, and report it when that removes at least FREE_GAIN more. A slot's width,
+   a single depth and a real depth stay: they are facts, not choices. */
+const FREE_GAIN = 1.1;
+function freeCut(p, L, opt, bulk){
+  if(!opt.ok || p.kind === "bore" || isFinish(p)) return null;
+  const k = keeps(p), free = { ae: k.ae && p.kind !== "slot", ap: k.ap && !p.singleDepth && realDepth(p) === undefined && currentGeom(p).ap > 0 };
+  if(!free.ae && !free.ap) return null;
+  const r = optimizeOp(p, L, bulk, free);
+  return r.ok && r.best.Q >= opt.best.Q * FREE_GAIN ? Object.assign(free, { best:r.best, kept:opt.best }) : null;
+}
+function freeText(fr){
+  const kept = [fr.ae && `stepover ${g(fr.kept.ae,3)} mm`, fr.ap && `stepdown ${g(fr.kept.ap,3)} mm`].filter(Boolean).join(", ");
+  const free = [fr.ae && `${g(fr.best.ae,3)} mm`, fr.ap && `${g(fr.best.ap,3)} mm deep`].filter(Boolean).join(", ");
+  return `Kept ${kept}: ${g(fr.kept.Q,2)} cm³/min. Free: ${free}, ${g(fr.best.Q,2)} cm³/min.`;
+}
+/* Which of stepover and stepdown the optimizer left alone and which it chose. */
+function keptText(p){
+  const k = keeps(p), d = realDepth(p), kept = [], solved = [];
+  if(p.kind !== "slot") (k.ae ? kept : solved).push("stepover");
+  (d !== undefined ? [] : k.ap || p.singleDepth ? kept : solved).push("stepdown");
+  const s = [kept.length && `${kept.join(" and ")} kept`, solved.length && `${solved.join(" and ")} solved`,
+    d !== undefined && `real depth ${g(d,3)} mm (Fusion’s stepdown stays)`].filter(Boolean).join(", ");
+  return s[0].toUpperCase() + s.slice(1) + ".";
 }
 
 function readable(){ return ops.filter(p => p.ok); }
@@ -1108,6 +1186,7 @@ const WHY_END = "On a helix the end teeth cut too: each takes a chip as thick as
 const endTxt = (chip, share) => `End teeth ${um(chip)} µm a tooth, ${f(share * 100,0)}% of the metal: not held to a minimum.`;
 const WHY_LOAD = "A helix may use " + Math.round(RampPlan.LOAD_FRAC * 100) + "% of your force, torque and power limits: the force model sees the side teeth only, and the end teeth's cut comes on top.";
 const WHY_CENTRE = "The tool's centre cuts at almost no surface speed, where aluminium welds first.";
+const STICKOUT_ASK = "Deflection limits this and the stickout is assumed: enter the real stickout";
 /* A refusal as a headline, what to change, and the model's own sentence as the detail. */
 function failHtml(p, opt, L){
   const r = opt.reason || "";
@@ -1116,13 +1195,16 @@ function failHtml(p, opt, L){
   const defl = /deflection/.test(lim) || effLimits(p, L).deflBinds;
   const field = defl ? (fin ? "Finish deflection" : "Max tool deflection") : (LIMIT_FIELD[lim] || "");
   const floor = opt.floor === "roughChip" || /rough chip/.test(r), fix = [];
-  if(z) fix.push(p.singleDepth ? `<b>A depth of ${esc(z)} mm or less works.</b> Give the operation multiple depths, or relax a limit.`
+  const real = realDepth(p) !== undefined;
+  if(z && real) fix.push(`<b>A depth of ${esc(z)} mm or less works.</b> Cut it in shallower steps, or relax a limit.`);
+  else if(z) fix.push(p.singleDepth ? `<b>A depth of ${esc(z)} mm or less works.</b> Give the operation multiple depths, or relax a limit.`
     : `<b>A stepdown of ${esc(z)} mm or less works.</b> Type it under Current, or untick <b>Keep stepdown</b>.`);
-  else if(floor) fix.push(`Reduce the stepdown${kp.ap && !fin && !p.singleDepth ? ", or untick <b>Keep stepdown</b>" : ""}.`);
+  else if(floor) fix.push(`Reduce the stepdown${kp.ap && !fin && !p.singleDepth && !real ? ", or untick <b>Keep stepdown</b>" : ""}.`);
   else if(fin) fix.push("Type a lighter stepover or stepdown under Current.");
-  else { const kept = [kp.ae && p.kind !== "slot" && "Keep stepover", kp.ap && "Keep stepdown"].filter(Boolean);
+  else { const kept = [kp.ae && p.kind !== "slot" && "Keep stepover", kp.ap && !real && "Keep stepdown"].filter(Boolean);
     if(kept.length) fix.push(`Untick <b>${kept.join("</b> and <b>")}</b>.`); }
   const relax = [field && `raise <b>${field}</b>`, floor ? "lower <b>Min rough chip</b>" : "lower <b>Min chip thickness</b>"].filter(Boolean).join(", or ");
+  if(/deflection/.test(lim) && stickoutFor(p).assumed) fix.unshift(`<b>${STICKOUT_ASK}.</b>`);
   fix.push(`${fix.length ? "Or " : ""}${fix.length ? relax : relax[0].toUpperCase() + relax.slice(1)}.`);
   return verdictHtml(tip(`No result: too heavy for your limits${lim ? ` (${esc(lim)})` : ""}`, z ? r.replace(/ A stepdown of .*$/, "") : r), [], [["What to change", fix, "act"]], "bad");
 }
@@ -1220,6 +1302,7 @@ function renderCard(){
     `<span>helix <input id="helix" class="num" value="${plain(h.helix)}" inputmode="decimal" aria-label="Helix angle">°${h.assumed ? ` <span class="assumed" title="${h.note ? esc(h.note[0].toUpperCase() + h.note.slice(1)) : "This tool has no helix angle in Fusion"}">assumed</span>` : ""}</span>` +
     `<span>stickout <input id="so" class="num" value="${plain(so.so, 3)}" inputmode="decimal" aria-label="Tool stickout">mm${so.assumed ? ' <span class="assumed" title="Not read from the tool: assumed 1.25 × flute length">assumed</span>' : ""}</span>` +
     (p.kind === "bore" ? (() => { const bg = boreGeom(p); return `<span title="The hole diameter Fusion reports for the selected hole (Hole Top Diameter). Type another to override it for this operation.">hole Ø <input id="holein" class="num" value="${bg.holeIn > 0 ? plain(bg.holeIn, 4) : ""}" inputmode="decimal" aria-label="Hole diameter">mm${bg.typed ? ' <span class="assumed">typed</span>' : !(p.bore.hole > 0) ? ' <span class="warn">not read: enter it</span>' : ""}</span>`; })() : "") +
+    (takesDepth(p) ? `<span title="The depth this operation really cuts, when the stock is shallower than its stepdown. Used for force, chip and deflection; Fusion’s stepdown is not changed. Blank = the stepdown.">real depth <input id="realap" class="num" value="${realDepth(p) !== undefined ? plain(realDepth(p), 4) : ""}" placeholder="${p.op.ap > 0 ? plain(p.op.ap, 3) : ""}" inputmode="decimal" aria-label="Real cut depth">mm</span>` : "") +
     `<span>Setup <b>${esc(p.setup)}</b></span>` +
     (p.preset ? `<span title="The tool preset this operation uses">preset <b>${esc(p.preset)}</b></span>` : "") +
     (p.toolDesc ? `<span title="${esc(p.toolDesc)}">${esc(p.toolDesc.length > 28 ? p.toolDesc.slice(0,27) + "…" : p.toolDesc)}</span>` : "");
@@ -1232,13 +1315,17 @@ function renderCard(){
   cardField("holein", "Hole diameter", v => v > 0, "", v => {
     setGeom(p, "hole", v !== undefined && !(p.bore.hole > 0 && Math.abs(v - p.bore.hole) < 1e-6) ? v : undefined);
   });
+  cardField("realap", "Real depth", v => v > 0 && !(p.op.ap > 0 && v > p.op.ap + 1e-6), p.op.ap > 0 ? `up to the ${g(p.op.ap,3)} mm stepdown` : "", v => {
+    if(v !== undefined) setGeom(p, "ap", undefined);       // a typed stepdown would still be written
+    setGeom(p, "depth", v);
+  });
   cardField("so", "Stickout", v => v > 0, "", v => {
     delete overrides["so:" + toolKey(p)]; if(v !== undefined) overrides["so:" + toolKey(p)] = v;
   });
 }
 /* ---------- card fields ----------
    What is typed belongs to the operation shown when typing began. */
-const CARD_FIELDS = ["c_ae","c_ap","so","helix","zin","holein"];
+const CARD_FIELDS = ["c_ae","c_ap","so","helix","zin","holein","realap"];
 function ownerKey(){ const p = ops[idx]; return p ? ovKey(p) : ""; }
 /* true when a change event may be stored; false when the field was thrown away. */
 function ownEntry(el){
@@ -1304,8 +1391,8 @@ function renderOne(){
   ["b_f","b_s","b_d"].forEach(i => { $(i).style.width = "0"; $(i).parentNode.classList.add("hidden"); });
   if(!p || !p.ok){ $("c_ae").value = ""; $("c_ap").value = ""; drawCurve(null, null, L); return; }
   const geo = currentGeom(p), bore = p.kind === "bore";
-  ["c_ae","c_ap"].forEach(i => { const slot = i === "c_ae" && p.kind === "slot"; $(i).readOnly = bore || slot;
-    $(i).title = bore ? "A bore from solid cuts full width; its depth per turn is the helix pitch, set by the hole and the angle." : slot ? "A slot is as wide as the tool." : ""; });
+  ["c_ae","c_ap"].forEach(i => { const slot = i === "c_ae" && p.kind === "slot", real = i === "c_ap" && realDepth(p) !== undefined; $(i).readOnly = bore || slot || real;
+    $(i).title = bore ? "A bore from solid cuts full width; its depth per turn is the helix pitch, set by the hole and the angle." : slot ? "A slot is as wide as the tool." : real ? "The real depth from the card. Clear it there to type a stepdown." : ""; });
   if(bore){ const bg = boreGeom(p); geo.ae = p.tool.D; geo.ap = bg.dia > 0 ? RampPlan.pitch(bg.dia, bg.angle) : NaN; }
   ["ae","ap"].forEach(k => { const el = $("c_" + k);
     if(document.activeElement !== el || !el.dataset.owner){ el.value = geo[k] > 0 ? plain(geo[k], 4) : ""; el.dataset.v = el.value; } });
@@ -1332,6 +1419,9 @@ function renderOne(){
       if(geo.from === "ae") notes.push(`Stepover ${g(geo.ae,3)} mm: the roughing’s wall stock.`);
       if(geo.from === "ap") notes.push(`Stepdown ${g(geo.ap,3)} mm: the roughing’s floor stock.`);
     }
+    else if(!bore) notes.push(keptText(p));
+    if(stickoutFor(p).assumed && /^deflection/.test(b.bindLabel)) act.push(STICKOUT_ASK + ".");
+    if(R.free) act.push(tip(freeText(R.free), "Untick Keep in Limits to get the free cut" + (R.free.ap ? ". It is compared at no more than the current stepdown" : "") + ". Apply writes only what you see above."));
     if(opt.snapped) notes.push(tip("Depth set just under a flute pitch.", "Just under a whole flute pitch is where the force is smoothest."));
     if(cur){
       over = [...new Set(CutOpt.checkLimits(cur, Lo, cur.n).map(x => limitName(x.limit, Lo)))];
@@ -1346,7 +1436,9 @@ function renderOne(){
       else if(cr && cr.thin) act.push(tip(`Current ramp chip ${g(cr.fz,3)} mm, under the ${g(cr.chipMin,3)} mm minimum.`, WHY_THIN));
       if(cr && cr.shape === "post") act.push(tip(`Current Ø ${g(cr.dia,3)} mm helix buries the tool in a trench its own width, round a Ø ${g(cr.post,3)} mm post.`, "A helix wider than the tool leaves a post in the middle, so the tool cuts a ring slot with no room beside it. Tool makers size the entry hole at twice the tool, less its corner radii: no post."));
       if(cr && cr.shape === "pin") act.push(tip(`Current Ø ${g(cr.dia,3)} mm helix leaves a thin Ø ${g(cr.post,2)} mm pin that can snap off and jam.`, "A helix a little wider than the tool leaves a pin in the middle of the hole."));
-      if(cr && cr.fast) act.push(tip(`Current ramp runs at ${f(cr.vc,0)} m/min, over the ${f(cr.vcMax,0)} m/min max ramp speed.`, "The tool is buried full width with half of every turn in the cut, so it runs hotter than side milling."));
+      /* Over the max ramp speed on purpose once the ramp is set to the cutting speed. */
+      const atCut = (R.ramp && R.ramp.atCut) || (opt.bore && opt.bore.atCut);
+      if(cr && cr.fast && !(atCut && cr.vc <= b.vc * 1.01)) act.push(tip(`Current ramp runs at ${f(cr.vc,0)} m/min, over the ${f(cr.vcMax,0)} m/min max ramp speed.`, "The tool is buried full width with half of every turn in the cut, so it runs hotter than side milling."));
     } else notes.push("Current cut not fully read: no comparison.");
     /* The gain: large above the table, and in the verdict's headline. */
     let gainTxt = "";
@@ -1361,7 +1453,7 @@ function renderOne(){
     /* A bore is not after speed: say what the side force does instead. */
     if(opt.bore){ $("gainbox").classList.add("hidden"); gainTxt = ` Side force ${cur ? `${f(cur.peak,0)} → ` : ""}<b>${f(b.peak,0)} N</b>.`; }
     /* A result sitting on a roughing floor: force is what holds it there. */
-    const fl = opt.floors || {}, kp = keeps(p), deeper = kp.ap && !p.singleDepth ? " Untick <b>Keep stepdown</b> for a wider cut." : "";
+    const fl = opt.floors || {}, kp = keeps(p), deeper = kp.ap && !p.singleDepth && realDepth(p) === undefined ? " Untick <b>Keep stepdown</b> for a wider cut." : "";
     if(!isFinish(p) && !kp.ae && fl.aeMin > 0 && fl.aeMin < p.tool.D * 0.999 && b.ae <= fl.aeMin * 1.02)
       act.push(`Stepover at its ${g(fl.aeMin / p.tool.D * 100, 2)}% floor (${g(fl.aeMin,2)} mm).${deeper}` +
         (!(L.vfmax > 0) ? ` Feed is ${f(b.vf,0)} mm/min: set <b>Max feed</b> to what the machine really does.` : ""));
@@ -1386,6 +1478,8 @@ function renderOne(){
       rampL.push(`Chip load ${g(b.chip,3)} mm (min ${g(ob.chipMin,3)}).`);
       rampL.push(tip(endTxt(b.endChip, ob.share), WHY_END));
       if(ob.speedCapped) rampL.push(tip(`Spindle held to ${f(b.n,0)} rpm: ${f(ob.vc,0)} m/min, the max ramp speed.`, "A bore is a helix the whole way down: the tool is buried full width, so it runs at the ramp speed."));
+      if(ob.atCut) rampL.push(WELD_NOTE);
+      if(ob.notCut) rampL.push(notCutLine(ob.notCut));
       if(ob.slowed) rampL.push(tip(`Spindle slowed to ${f(b.n,0)} rpm by Max acceleration.`, `Max acceleration holds this small helix to ${f(b.vf,0)} mm/min; a faster spindle would thin the chip under the minimum.`));
       
       if(p.bore.multiPass) act.push(tip(`<b>Multiple Passes:</b> shown for the first of ${gm.passes} helixes; the rest cut lighter.`, "Fusion cuts the bore as several helixes, each a stepover wider. The first cuts full width and is the one optimized; the removal rate covers that pass only."));
@@ -1404,6 +1498,8 @@ function renderOne(){
       if(rp.helix) rampL.push(tip(`Helix ${rp.helix.dia !== null ? `Ø ${mmTxt(p.ramp.dia)} → <b>Ø ${mmTxt(rp.helix.dia)}</b> mm` : `Ø ${mmTxt(p.ramp.dia)} mm`}${rp.helix.minDia !== null ? `, minimum Ø ${mmTxt(p.ramp.minDia)} → ${mmTxt(rp.helix.minDia)}` : ""}: a Ø ${g(rp.gm.dia + p.tool.D,3)} mm hole, no post.`, "Just under the tool, less its corner radii: the widest hole one spiral makes with nothing left standing in the middle. Untick it in Apply’s confirm box to keep your helix. Needs a centre-cutting end mill."));
       if(rp.narrowed) rampL.push(tip("Narrower helix: the full one doesn’t fit your limits.", WHY_LOAD + " A narrower helix cuts less deep per lap at the same angle."));
       if(rp.slowed) rampL.push(tip(`Ramp spindle <b>${f(rp.n,0)}</b> rpm${rp.speedCapped ? `: ${f(rp.vc,0)} m/min, the max ramp speed` : ""}.`, "The tool is buried full width on the ramp with half of every turn in the cut, so it runs hotter than side milling. Check that your post writes the ramp spindle speed."));
+      if(rp.atCut) rampL.push(WELD_NOTE);
+      if(rp.notCut) rampL.push(notCutLine(rp.notCut));
       rampL.push(`Chip load ${g(rp.chip,3)} mm (min ${g(rp.chipMin,3)}).`);
       rampL.push(tip(endTxt(rp.endChip, rp.share), WHY_END));
       rampL.push(`Side force ${cr && cr.peak > 0 ? `${f(cr.peak,0)} → ` : ""}<b>${f(rp.edge.peak,0)} N</b>.`);
@@ -1422,6 +1518,7 @@ function renderOne(){
     if(stickoutFor(p).assumed && dl) assumed.push(tip(`Stickout ${g(stickoutFor(p).so,3)} mm`, "It sets the deflection. Enter the real one on the card."));
     if(!MATERIALS[p.material]) assumed.push(`Material ${esc(materialFor(p))} (not saved on the setup)`);
     const also = [], tz = typedFlutes(p);
+    if(kcalOf(L) !== 1) also.push(`Force ×${plain(L.kcal, 3)} (calibration)`);
     if(tz) also.push(`Flutes: ${tz.z} typed, ${tz.lib === null ? "library has none" : `library says ${tz.lib}`}`);
     if(!(L.Fmax > 0)) also.push("No force limit set");
     $("verdict").innerHTML = verdictHtml(`${opt.bore ? "Lightest cut that still makes a chip." : `Limited by <b>${esc(b.bindLabel)}</b>.`}${gainTxt}`, notes, [["Act on this", act, "act"], [bore ? "Bore" : "Ramp", rampL], ["Assumed", (assumed.length ? [assumed.join(" · ") + ". Set on the card."] : []).concat(also)]]);
@@ -1440,7 +1537,9 @@ function renderAll(){
     const tr = document.createElement("tr");
     const R = results[opKey(p)];
     const tcell = `<td class="l tn">${p.toolNumber != null ? "T" + esc(p.toolNumber) : ""}</td>`;
-    const ncell = `<td class="l name" title="${esc(p.operation)} — ${esc(p.setup)}">${esc(p.operation)}</td>`;
+    const fr = R && R.free, more = fr ? fr.best.Q / fr.kept.Q - 1 : 0;
+    if(fr) tr.dataset.gap = more;
+    const ncell = `<td class="l name" title="${esc(p.operation)} — ${esc(p.setup)}">${esc(p.operation)}${fr ? `<div class="free" title="${esc(freeText(fr))}">+${f(more * 100,0)}% if free</div>` : ""}</td>`;
     if(!p.ok){ tr.className = "skip"; tr.innerHTML = tcell + ncell + `<td colspan="5" class="l why">${esc(p.reason)}</td>`; tb.appendChild(tr); return; }
     const ps = passFor(p);
     const pcell = p.kind === "bore" ? `<td class="l" title="A bore is always optimized as roughing">Bore</td>` : `<td class="l"><select data-i="${i}" aria-label="Pass for ${esc(p.operation)}" class="${ps !== "rough" ? "fin" : ""}">` +
@@ -1464,6 +1563,11 @@ function renderAll(){
     s.addEventListener("click", e => e.stopPropagation());
     s.addEventListener("change", () => setPass(ops[+s.dataset.i], s.value));
   });
+  /* Once everything is solved, the rows with a gap trade places, biggest first; the others stay put. */
+  if(readable().every(p => (results[opKey(p)] || {}).free !== undefined)){
+    const rows = [...tb.children], gapped = rows.filter(r => r.dataset.gap).sort((a,b) => b.dataset.gap - a.dataset.gap);
+    rows.map(r => r.dataset.gap ? gapped.shift() : r).forEach(r => tb.appendChild(r));
+  }
   $("bsum").innerHTML = pending ? `<span>Optimizing… ${ops.length - pending}/${ops.length}</span>` :
     `<span><b>${n}</b> of ${ops.length} optimized · removal rate in cm³/min</span><span>${gainN ? `average <b class="gain${gainSum/gainN < 0.995 ? " down" : ""}">×${f(gainSum/gainN,2)}</b>` : ""}</span>`;
 }
@@ -1555,7 +1659,7 @@ function applyItem(p, o){
        for it (single depth, single pass): there is nothing to write then. */
     const k = keeps(p), g2 = geomOverride(p), src = p.src || {};
     if(p.kind !== "slot"){ if(!k.ae) it.ae = b.ae; else if(isFinite(g2.ae) && src.ae) it.ae = g2.ae; }
-    if(!k.ap && !p.singleDepth) it.ap = b.ap; else if(isFinite(g2.ap) && src.ap) it.ap = g2.ap;
+    if(!k.ap && !p.singleDepth) it.ap = b.ap; else if(isFinite(g2.ap) && src.ap && realDepth(p) === undefined) it.ap = g2.ap;
   }
   if(ps !== "rough" && o.keepStock) it.keepStock = true;
   return it;
@@ -1779,6 +1883,7 @@ function onSavePreset(){
   const p = ops[idx], R = p && results[opKey(p)];
   if(!R || !R.opt || !R.opt.ok || busy || flutesInDoubt(p)) return;
   const b = R.opt.best, values = p.kind === "bore" ? { n: b.n, vf: b.vf } : { n: b.n, vf: b.vf, ae: b.ae, ap: b.ap };
+  if(realDepth(p) !== undefined) delete values.ap;      // a real depth is never written to Fusion
   if(R.ramp && R.ramp.vf > 0){ values.rampVf = R.ramp.vf; values.rampN = R.ramp.n; }
   const name = $("presetName").value.trim();
   busy = true; renderApply(); renderPreset(); setStatus(""); setMsg("");
@@ -1870,11 +1975,17 @@ function run(){
   let i = 0;
   const step = () => {
     if(token !== runToken) return;                       // superseded by a newer run
-    if(i >= todo.length){ render(); return; }
-    const p = todo[i++], k = opKey(p);
-    if(!results[k]){
-      const opt = optimizeOp(p, L, mode === "all");
-      results[k] = { cur: currentCut(p, L), opt, ramp: opt.ok ? rampCut(p, L, opt.best) : null };
+    if(i < todo.length){
+      const p = todo[i++], k = opKey(p);
+      if(!results[k]){
+        const opt = optimizeOp(p, L, mode === "all");
+        results[k] = { cur: currentCut(p, L), opt, ramp: opt.ok ? rampCut(p, L, opt.best) : null };
+      }
+    } else {
+      const p = todo.find(q => results[opKey(q)].free === undefined);
+      if(!p){ render(); return; }
+      const R = results[opKey(p)];
+      R.free = freeCut(p, L, R.opt, mode === "all");
     }
     render();
     setTimeout(step, 0);                                  // keep the panel responsive
@@ -1920,7 +2031,7 @@ function init(){
   $("presetName").addEventListener("input", () => { presetTyped = !!$("presetName").value.trim(); renderPreset(); });
 
   LIMIT_FIELDS.forEach(k => $(k).addEventListener("change", () => { if(!commitLimit(k)) return; $("lsel").value = ""; saveWorking(); renderCard(); invalidate(); }));
-  $("usePow").addEventListener("change", () => { saveWorking(); invalidate(); });
+  ["usePow","rampAtCut"].forEach(k => $(k).addEventListener("change", () => { saveWorking(); invalidate(); }));
   ["keepAe","keepAp"].forEach(k => $(k).addEventListener("change", invalidate));
   ["c_ae","c_ap"].forEach(k => $(k).addEventListener("change", e => {
     const el = e.target, p = ops[idx];
