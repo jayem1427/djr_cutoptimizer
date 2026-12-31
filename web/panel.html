@@ -408,7 +408,56 @@ let runToken = 0;
 /* ---------- formatting ---------- */
 function f(v, d){ return isFinite(v) ? Number(v).toLocaleString(undefined, { minimumFractionDigits:d, maximumFractionDigits:d }) : "–"; }
 function g(v, s=3){ if(!isFinite(v)) return "–"; if(v === 0) return "0"; const d = Math.max(0, s - 1 - Math.floor(Math.log10(Math.abs(v)))); return f(v, Math.min(d, 4)); }
-function num(id){ const v = parseFloat($(id).value); return isFinite(v) ? v : undefined; }
+/* The one reader for every numeric field. undefined = blank, NaN = not a number. A comma is a
+   thousands separator where it can be one ("24,000", "1,234.5"), else a decimal comma ("0,05",
+   "1,5"). Unit text after the number is ignored. Nothing here is ever negative. */
+function parseNum(text){
+  const t = String(text ?? "").trim();
+  if(!t) return undefined;
+  const m = t.match(/^\+?([\d.,]+)\s*(?:[A-Za-zµ°%·Ø\/^ ]*[A-Za-zµ°%·Ø²]2?)?$/);
+  if(!m) return NaN;
+  const d = m[1];
+  if(/^[1-9]\d{0,2}(,\d{3})+(\.\d*)?$/.test(d)) return Number(d.replace(/,/g, ""));
+  if(/^(\d+\.?\d*|\.\d+)$/.test(d)) return Number(d);
+  return /^\d*,\d+$/.test(d) ? Number(d.replace(",", ".")) : NaN;
+}
+/* A number as an input box shows it: a dot, no thousands separators, in any locale. */
+function plain(v, sig){
+  let n = Number(v);
+  if(!isFinite(n)) return "";
+  if(sig) n = Number(n.toPrecision(sig));
+  return Math.abs(n) > 0 && Math.abs(n) < 1e-6 ? n.toFixed(10).replace(/0+$/, "") : String(n);
+}
+/* A limit is what its field last committed, not what is half typed in it. */
+function num(id){ const el = $(id), v = parseNum(el.dataset.v !== undefined ? el.dataset.v : el.value); return isFinite(v) ? v : undefined; }
+function setVal(id, v){ const el = $(id); el.value = v === undefined || v === null || v === "" ? "" : plain(v); el.dataset.v = el.value; }
+/* The value a limit field takes for a number typed or stored; NaN = not allowed there. */
+function limitValue(id, v){
+  if(id === "helixDefault" && !(v <= HELIX_MAX)) return NaN;
+  if(id === "eta" && v > 1) return v <= 100 ? v / 100 : NaN;     // typed as a percentage
+  return v;
+}
+/* An entry that can't be used never acts like a blank one (blank often means no limit): the last
+   value goes back and the message says so. */
+let badMsg = "";
+function badEntry(what, text, kept, hint){
+  badMsg = `${what}: couldn’t use “${String(text).slice(0, 30)}”${hint ? ` (${hint})` : ""}. ${kept === "" ? "Left blank." : `Kept ${kept}.`}`;
+  setMsg(badMsg);
+}
+function goodEntry(){ if(badMsg && $("msg").textContent === badMsg) setMsg(""); badMsg = ""; }
+function commitLimit(id){
+  const el = $(id), text = el.value, v = parseNum(text), prev = el.dataset.v ?? "";
+  const out = v === undefined ? "" : limitValue(id, v);
+  if(out !== "" && !isFinite(out)){
+    el.value = prev;
+    const lbl = document.querySelector(`label[for="${id}"]`);
+    badEntry((lbl ? lbl.textContent : id).replace(" · auto", ""), text, prev,
+      id === "helixDefault" ? `0 to ${HELIX_MAX}` : id === "eta" ? "0 to 1, or a percentage" : "");
+    return false;
+  }
+  setVal(id, out); goodEntry();
+  return true;
+}
 function esc(s){ return String(s ?? "").replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c])); }
 /* The message box is for problems (amber, warning icon). kind "info" is a neutral note. */
 function setMsg(t, kind){ const m = $("msg"); m.textContent = t || ""; m.classList.toggle("info", kind === "info"); }
@@ -485,8 +534,8 @@ function setMachine(name){
   machineChoice = MACHINES[name] ? name : "";
   const M = MACHINES[machineChoice];
   if(M && !MACHINES[was]){ const L = readLimits(); machinePrev = { usePow: L.usePow }; MACHINE_FIELDS.forEach(k => machinePrev[k] = isFinite(L[k]) ? L[k] : ""); }
-  if(M){ MACHINE_FIELDS.forEach(k => $(k).value = M[k]); $("usePow").checked = true; }
-  else if(machinePrev){ MACHINE_FIELDS.forEach(k => $(k).value = machinePrev[k] ?? ""); $("usePow").checked = !!machinePrev.usePow; machinePrev = null; }
+  if(M){ MACHINE_FIELDS.forEach(k => setVal(k, M[k])); $("usePow").checked = true; }
+  else if(machinePrev){ MACHINE_FIELDS.forEach(k => setVal(k, machinePrev[k])); $("usePow").checked = !!machinePrev.usePow; machinePrev = null; }
   $("lsel").value = ""; $("ldel").disabled = true;
   saveWorking(); renderCard(); invalidate();
 }
@@ -498,9 +547,18 @@ function readLimits(){
 }
 function writeLimits(L){
   const src = Object.assign({}, DEFAULT_LIMITS, L || {});
-  LIMIT_FIELDS.forEach(k => { const v = src[k]; $(k).value = v === undefined || v === null || v === "" ? "" : v; });
+  LIMIT_FIELDS.forEach(k => {
+    const v = src[k] === undefined || src[k] === null ? undefined : parseNum(src[k]);
+    let out = v === undefined ? "" : limitValue(k, v);
+    if(out !== "" && !isFinite(out)) out = DEFAULT_LIMITS[k];          // a damaged store
+    setVal(k, out);
+  });
   $("usePow").checked = !!src.usePow;
 }
+/* A blank limit is stored as null: JSON drops undefined, and a missing key loads as the default. */
+function storedLimits(){ const L = readLimits(); LIMIT_FIELDS.forEach(k => { if(L[k] === undefined) L[k] = null; }); return L; }
+/* Share of motor power and torque that reaches the cut. Blank or 0 = the typical 0.8. */
+function etaOf(L){ const v = L.eta; return v > 0 && v <= 1 ? v : v > 1 && v <= 100 ? v / 100 : DEFAULT_LIMITS.eta; }
 function moreSummary(){
   const L = readLimits(), parts = [];
   if(L.nmax) parts.push(`${f(L.nmax,0)} rpm`);
@@ -548,8 +606,8 @@ function effLimits(p, L){
     hexMax: L.hexMax > 0 ? L.hexMax : a.hexMax, hmMin: L.hmMin > 0 ? L.hmMin : a.hmMin, vcMin:L.vcMin, vcMax:L.vcMax };
   /* Feed reached: the min chip must hold at the feed the machine really gets to, not just the programmed one. */
   o.hmMinBase = o.hmMin; o.hmMin = RampPlan.minChipAtFullFeed(o.hmMin, L.feedReach);
-  if(L.usePow && L.pmax){ o.Pmax = L.pmax; o.eta = L.eta || 1; }
-  if(L.tmax > 0){ o.Tmax = L.tmax; o.eta = L.eta || 1; }
+  if(L.usePow && L.pmax){ o.Pmax = L.pmax; o.eta = etaOf(L); }
+  if(L.tmax > 0){ o.Tmax = L.tmax; o.eta = etaOf(L); }
   if(L.tir > 0) o.tir = L.tir;
   const dl = deflLimit(p, L);
   if(dl > 0){
@@ -586,7 +644,7 @@ function renderProfiles(selected){
   $("ldel").disabled = !sel.value;
 }
 function saveWorking(){
-  profilesStore[WORKING] = { limits: readLimits(), usePow: $("usePow").checked, helix: overrides, machine: machineChoice, machinePrev };
+  profilesStore[WORKING] = { limits: storedLimits(), usePow: $("usePow").checked, helix: overrides, machine: machineChoice, machinePrev };
   persistProfiles();
 }
 
@@ -1143,16 +1201,17 @@ function renderCard(){
 function renderChipAuto(){
   const p = ops[idx] && ops[idx].ok ? ops[idx] : readable()[0];
   const a = p ? chipAuto(p) : { hexMax: MATERIALS[$("mat").value].hexD * 6, hmMin: MATERIALS[$("mat").value].hmMin };
-  $("hexMax").placeholder = p ? g(a.hexMax, 2) : "auto";
-  $("hmMin").placeholder = g(a.hmMin, 2);
+  $("hexMax").placeholder = p ? plain(a.hexMax, 2) : "auto";
+  $("hmMin").placeholder = plain(a.hmMin, 2);
   const M = MATERIALS[p ? materialFor(p) : $("mat").value] || {};
-  $("rampMax").placeholder = g(RampPlan.HELIX_ANGLE, 2);
-  $("rampVc").placeholder = M.rampVc ? g(M.rampVc, 3) : "none";
-  $("boreFinish").placeholder = g(BORE_FINISH_DEFAULT, 2);
+  $("rampMax").placeholder = plain(RampPlan.HELIX_ANGLE, 2);
+  $("rampVc").placeholder = M.rampVc ? plain(M.rampVc, 3) : "none";
+  $("boreFinish").placeholder = plain(BORE_FINISH_DEFAULT, 2);
+  $("eta").placeholder = plain(DEFAULT_LIMITS.eta);
   $("hexLbl").textContent = $("hexMax").value ? "Max chip thickness" : "Max chip thickness · auto";
   $("hmLbl").textContent = $("hmMin").value ? "Min chip thickness" : "Min chip thickness · auto";
   const oneD = mode === "one" || new Set(readable().map(q => q.tool.D)).size <= 1;
-  $("deflMax").placeholder = p && oneD ? g(deflAuto(p), 2) : "1% Ø";
+  $("deflMax").placeholder = p && oneD ? plain(deflAuto(p), 2) : "1% Ø";
   $("deflLbl").textContent = $("deflMax").value ? "Max tool deflection" : "Max tool deflection · auto";
 }
 
@@ -1171,7 +1230,7 @@ function renderOne(){
   if(cr && isFinite(cr.descent)) setCell("c_rd", cr.descent, 2);
   if(cr && cr.rubbing){ $("c_rf").classList.add("over");
     $("c_rf").title = `Rubbing: the ramp’s average chip is ${g(cr.hm, 2)} mm, under your min chip.`; }
-  const eta = L.eta > 0 && L.eta <= 1 ? L.eta : 1, kw = r => r && isFinite(r.Pc) ? r.Pc / eta : NaN; $("verdict").textContent = "";
+  const eta = etaOf(L), kw = r => r && isFinite(r.Pc) ? r.Pc / eta : NaN; $("verdict").textContent = "";
   ["b_f","b_s","b_d"].forEach(i => { $(i).style.width = "0"; $(i).parentNode.classList.add("hidden"); });
   if(!p || !p.ok){ $("c_ae").value = ""; $("c_ap").value = ""; drawCurve(null, null, L); return; }
   const geo = currentGeom(p), bore = p.kind === "bore";
@@ -1771,7 +1830,7 @@ function init(){
   $("savePreset").addEventListener("click", onSavePreset);
   $("presetName").addEventListener("input", () => { presetTyped = !!$("presetName").value.trim(); renderPreset(); });
 
-  LIMIT_FIELDS.forEach(k => $(k).addEventListener("change", () => { $("lsel").value = ""; saveWorking(); renderCard(); invalidate(); }));
+  LIMIT_FIELDS.forEach(k => $(k).addEventListener("change", () => { if(!commitLimit(k)) return; $("lsel").value = ""; saveWorking(); renderCard(); invalidate(); }));
   $("usePow").addEventListener("change", () => { saveWorking(); invalidate(); });
   ["keepAe","keepAp"].forEach(k => $(k).addEventListener("change", invalidate));
   ["c_ae","c_ap"].forEach(k => $(k).addEventListener("change", e => {
@@ -1797,20 +1856,28 @@ function init(){
   $("msel").addEventListener("change", () => setMachine($("msel").value));
   /* Push test: stiffness (N/µm) = pull (kg) × 9.81 ÷ movement (µm). It includes the tool shank's own bend,
      so it reads a little soft; measure close to the collet to keep that small. */
-  const stiffFrom = () => { const kg = num("stiffKg"), mm = num("stiffMm"); return kg > 0 && mm > 0 ? kg * 9.81 / (mm * 1000) : NaN; };
+  const stiffFrom = () => { const kg = parseNum($("stiffKg").value), mm = parseNum($("stiffMm").value); return kg > 0 && mm > 0 ? kg * 9.81 / (mm * 1000) : NaN; };
   const stiffShow = () => { const k = stiffFrom(); $("stiffOut").textContent = isFinite(k) ? `= ${g(k, 3)} N/µm` : "Enter both"; $("stiffUse").disabled = !isFinite(k); };
   $("stiffOpen").addEventListener("click", () => { $("stiffCalc").classList.toggle("hidden"); });
   $("stiffClose").addEventListener("click", () => $("stiffCalc").classList.add("hidden"));
-  ["stiffKg","stiffMm"].forEach(k => $(k).addEventListener("input", stiffShow));
+  ["stiffKg","stiffMm"].forEach(k => {
+    $(k).addEventListener("input", stiffShow);
+    $(k).addEventListener("change", e => {
+      const el = e.target, v = parseNum(el.value);
+      if(v !== undefined && !(v > 0)){ const text = el.value; el.value = el.dataset.v || ""; badEntry(k === "stiffKg" ? "Pull" : "Indicator moved", text, el.value); }
+      else { el.value = v === undefined ? "" : plain(v); el.dataset.v = el.value; goodEntry(); }
+      stiffShow();
+    });
+  });
   $("stiffUse").addEventListener("click", () => {
     const k = stiffFrom(); if(!isFinite(k)) return;
-    $("stiffness").value = +k.toPrecision(3); $("stiffness").dispatchEvent(new Event("change"));
+    $("stiffness").value = plain(k, 3); $("stiffness").dispatchEvent(new Event("change"));
     $("stiffCalc").classList.add("hidden");
   });
   $("lsave").addEventListener("click", () => {
     const name = (prompt("Name these limits (e.g. LemonTart · 6061 · 6 mm):", $("lsel").value || "") || "").trim();
     if(!name || name.startsWith("__")) return;
-    profilesStore[name] = { limits: readLimits(), usePow: $("usePow").checked, machine: machineChoice };
+    profilesStore[name] = { limits: storedLimits(), usePow: $("usePow").checked, machine: machineChoice };
     renderProfiles(name); persistProfiles(); setMsg(""); setStatus(`✓ Saved limits “${name}”`);
   });
   $("ldel").addEventListener("click", () => {
