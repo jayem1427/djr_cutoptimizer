@@ -202,7 +202,7 @@ Used when **Max chip thickness** / **Min chip thickness** are blank. For solid c
 | Nickel superalloy | 2650 | 0.25 | 0.003 × D | 0.019 mm | 0.015 mm |
 | Plastic | 180 | 0.22 | 0.010 × D | 0.064 mm | 0.020 mm |
 
-Wrought aluminium k<sub>c1</sub> 480 comes from loads measured on the LemonTart in 6061: clearing cuts took about 1.3 to 1.75 times the force that Sandvik's 295 predicts, and 480 is 1.63 times. Helical ramps measured higher still and wall finishing about 0.9 times, so it is a shop value and not an exact fit. The web calculator still uses 295. The other values are uncalibrated reference values (cast aluminium is scaled from the 295).
+Wrought aluminium k<sub>c1</sub> 480 comes from loads measured on the LemonTart in 6061: clearing cuts took about 1.3 to 1.75 times the force that Sandvik's 295 predicts, and 480 is 1.63 times. Helical ramps measured higher still and wall finishing about 0.9 times, so it is a shop value and not an exact fit. The web calculator uses the same value. The other values are uncalibrated reference values (cast aluminium is scaled from the 295).
 
 ## How it works
 
@@ -231,12 +231,16 @@ The model is Sandvik Coromant's specific-cutting-force model, shared with [djr_c
 
 **Helix ramp.** Adaptives and pockets enter with a helical ramp at their own feed, often a slow tool-library default. Each turn of the helix (diameter Ø<sub>h</sub>, angle α) descends p = π·Ø<sub>h</sub>·tan α, and the tool cuts full width, so the ramp is optimized as a slot of depth p under the same limits at the cutting rpm. The chip is set by the tool centre's feed per tooth, whatever the helix diameter (between two teeth the whole tool moves by the centre feed), so the slot's feed is the ramp feed Fusion programs. Fusion shrinks the helix down to *Minimum ramp diameter* when there isn't room, so the feed is worked out at both diameters and the slower one wins (the wider helix cuts a deeper lap). The helix gets 1.5° (or *Max ramp angle* when lower) and the slowest feed that keeps *Min ramp chip*: the lightest cut, not the fastest; one lap may not cut deeper than half the tool diameter. The feed can come out above the cutting feed when the minimum chip needs it. A current ramp whose chip is under that is flagged as a weld risk. If the angle or diameter can't be read, 2° and Ø<sub>h</sub> = D are assumed and the panel says so.
 
-**Helix model (v0.11).** A helix is the one move where the end teeth cut metal: they remove (tool area ÷ swept area) of it, (Ø ÷ hole Ø)² when no post is left (26% on the default helix, 40% in a Ø10 bore with a 1/4" tool). Each end tooth takes a chip of f<sub>z</sub>·sin α. At 1.5° that is under 1 µm with a 1/4" tool, thinner than the edge is sharp, so the end face rubs. The panel shows the number and does not limit it (v0.11 to v0.13 held entry ramps to 4 µm, which forced about 5° and several times the side force). Three rules on top of the slot model:
+**Helix model (v0.11).** A helix is the one move where the end teeth cut metal: they remove (tool area ÷ swept area) of it, (Ø ÷ hole Ø)² when no post is left (26% on the default helix, 40% in a Ø10 bore with a 1/4" tool). Each end tooth takes a chip of f<sub>z</sub>·sin α. At 1.5° that is under 1 µm with a 1/4" tool, thinner than the edge is sharp, so the end face rubs. The panel shows the number and does not limit its thickness (v0.11 to v0.13 held entry ramps to 4 µm, which forced about 5° and several times the side force). 
+
+**End teeth (v0.18).** Power and torque of a helix are the slot's times (V / V<sub>slot</sub>) · (1 − s + s · (sin α · π/2)<sup>−mc</sup>), where s is the end teeth's share of the metal and the last term is what their thinner chip costs. That is 1.32 on the default ramp helix and 1.61 in a Ø10 bore with a 1/4" tool. They add no side force, because it cancels round a turn. Push along the spindle is 0.65 · z · R · h · k<sub>c</sub>(h); the 0.65 is fitted to three logged helixes and is a rough figure.
+
+Three rules on top of the slot model:
 
 | Rule | Value | From |
 |---|---|---|
 | Speed | at most *Max ramp speed* (244 m/min in aluminium) | The same charts list ramps and slots at 800 SFM, 80% of their side-milling speed; Helical says 70% of max rpm for a slot one diameter deep. |
-| Load | 75% of the force, torque and power limits | The force model sees the side teeth only; the end teeth's cut comes on top. |
+| Load | 75% of the force, torque and power limits | Kept for recut chips: logged helixes used 1.1 to 1.5 times the power modelled here. |
 | Helix (entry ramps) | 0.95 × (Ø − 2 × corner radius), minimum 0.5 × Ø | IMCO: entry hole = 2 × tool − 2 × corner radius; Sandvik: 2 × Ø is the widest hole one spiral makes without a core; it is Fusion's own default. A wider helix leaves a post and the tool cuts a ring slot its own width. When the load limits can't carry that helix, 0.8, 0.65 and 0.5 × Ø are tried. |
 
 1.5° is a machinist's rule (1 to 1.5°), shallower than the 3 to 5° IMCO gives for its aluminium end mills. A ramp no helix fits is left as it is and the verdict says which limit to raise. A ramp deeper than the tool is wide is flagged (tool makers list full-width cuts at up to one diameter deep): use Multiple Depths. The rules assume a sharp, centre-cutting tool with air or mist reaching the cut; none of the sources gives a dry recipe, and the two welded ramps this model was built on are its only shop data (`tests/web_ramp.test.js`).
@@ -245,6 +249,7 @@ The model is Sandvik Coromant's specific-cutting-force model, shared with [djr_c
 
 ## Known limitations
 
+- Ramp power reads about 1.1 to 1.5 times low against spindle current on the logged helixes. The amps to watts step is itself uncertain by about 25%.
 - **Planning values only.** Check every new cut conservatively.
 - Adaptive toolpaths go above the nominal engagement in corners. The optimizer uses the nominal optimal load, so leave margin on the force limit.
 - Forces are tangential only. The resultant force is typically 1.1–1.3× higher.

@@ -150,7 +150,7 @@ def main():
         print('--- verdict (Rough)\n' + v)
         check('verdict flags the trench round a post', 'trench its own width' in v and '8.65' in v, v)
         check('verdict moves the helix under the tool', 'Ø 15 → Ø 6.03 mm' in v and 'no post' in v, v)
-        check('verdict shows the end-tooth chip and the side force', 'End teeth' in v and 'not held to a minimum' in v and 'Side force' in v, v)
+        check('verdict shows the end-tooth chip and the side force', 'End teeth' in v and 'N along the spindle' in v and 'Ramp power' in v and 'Side force' in v, v)
         check('verdict slows the ramp spindle to the max ramp speed', 'Ramp spindle' in v and '244 m/min' in v, v)
         rp = page.evaluate('(() => { const r = results[opKey(ops[idx])].ramp; return { n: r.n, vf: r.vf, angle: r.angle, end: r.endChip, chip: r.chip, peak: r.edge.peak, dia: r.dia }; })()')
         check('ramp: 1.5 deg at the min ramp chip, rpm at the 244 m/min cap, load within 75 % of the force limit',

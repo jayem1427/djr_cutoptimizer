@@ -190,18 +190,18 @@ PHYS = """([key, held]) => { const p = ops.find(q => opKey(q) === key); if(!p ||
   const hexMax = L.hexMax !== undefined ? L.hexMax : M.hexD * D, hmMin = L.hmMin !== undefined ? L.hmMin : M.hmMin;
   const eta = etaOf(L), tir = L.tir > 0 ? L.tir : 0, so = stickoutFor(p).so;
   const over = (w, v, m) => { if(m > 0 && !(v <= m * tol)) bad.push(`${w} ${+v.toFixed(5)} > ${+(+m).toFixed(5)}`); };
-  const phys = (tag, n, ae, ap, vf, share, noThin) => {
+  const phys = (tag, n, ae, ap, vf, share, noThin, k = 1) => {
     const fz = vf / (n * t.z);
     const c = CutOpt.describe(CutOpt.normTool(t), n, Math.min(ae, D), ap, fz, 0.1);
     over(tag+'rpm', n, L.nmax); over(tag+'feed', vf, L.vfmax); over(tag+'force', c.peak, L.Fmax * share); over(tag+'slope', c.robustSlope, L.slopeMax);
-    if(L.usePow) over(tag+'power', c.Pc / eta, L.pmax * share);
-    over(tag+'torque', c.Mc / eta, L.tmax * share);
+    if(L.usePow) over(tag+'power', c.Pc * k / eta, L.pmax * share);
+    over(tag+'torque', c.Mc * k / eta, L.tmax * share);
     over(tag+'vc', c.vc, L.vcMax);
     over(tag+'chip', noThin ? fz + tir : (fz + tir) * CutOpt.hexPerFz(D, Math.min(ae, D)), hexMax);
     return c;
   };
   if(held.bore){ const gm = boreGeom(p); const ang = held.realAngle;
-    if(held.n && ang !== null) { const c = phys('bore ', held.n, D, RampPlan.pitch(gm.dia, ang), held.vf, RampPlan.LOAD_FRAC, false);
+    if(held.n && ang !== null) { const c = phys('bore ', held.n, D, RampPlan.pitch(gm.dia, ang), held.vf, RampPlan.LOAD_FRAC, false, RampPlan.loadFactor(D, gm.dia, ang, t.mc));
       over('bore angle', ang, Math.min(RampPlan.HELIX_ANGLE, L.rampMax > 0 ? L.rampMax : 99)); over('bore pitch', RampPlan.pitch(gm.dia, ang), D/2);
       const defl = deflection(c.peak, D, so); over('bore defl', defl, deflLimit(p, L)); }
     return bad; }
@@ -213,7 +213,7 @@ PHYS = """([key, held]) => { const p = ops.find(q => opKey(q) === key); if(!p ||
     if(p.kind === 'pocket' && !isFinish(p)) over('full width force', CutOpt.describe(CutOpt.normTool(t), held.n, D, held.ap, c.fz, 0.1).peak, L.Fmax);
   }
   if(held.ramp){ const r = held.ramp; const pitch = Math.max(RampPlan.pitch(r.dia, r.angle), 0.01);
-    phys('ramp ', r.n, D, pitch, r.vf, RampPlan.LOAD_FRAC, false);
+    phys('ramp ', r.n, D, pitch, r.vf, RampPlan.LOAD_FRAC, false, RampPlan.loadFactor(D, r.dia, r.angle, t.mc));
     over('ramp angle', r.angle, r.angleWritten ? Math.min(RampPlan.HELIX_ANGLE, L.rampMax > 0 ? L.rampMax : 99) : 99);
     over('ramp pitch', pitch, D/2);
     const hr = helixRules(p, L); if(r.ownN && hr.vc > 0 && !L.rampAtCut) over('ramp vc', Math.PI * D * r.n / 1000, hr.vc); }

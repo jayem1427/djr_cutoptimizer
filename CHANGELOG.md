@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.18.0 — 2026-12-31
+
+**Ramps and bores now count the end teeth.** Their power and torque read about 1.3 times higher on the default ramp helix and 1.6 times on a Ø10 bore with a 1/4" tool. Ramp feeds change only when spindle power or torque limits the ramp, which is rare at 1.5°.
+
+- The bottom of the tool cuts a quarter to a third of the metal on a helix, in a chip about 1 µm thick, and thin chips cost more power per mm³.
+- The card shows the ramp's power and the push along the spindle. Side force is unchanged: the end teeth's side forces cancel round a turn.
+- Checked against three helixes logged on December 22 and 28 (6061, 1/4" 3-flute). Side force and spindle push match within the noise. Power still reads 1.1 to 1.5 times low, probably recut chips, so helixes keep to 75% of your limits.
+- The power figures come from spindle amps with a rough motor model, and the push is fitted to those same logs. A test cut in air and then in metal is the next step.
+- The [web calculator](https://jayem1427.github.io/cutcalculator/) now has the same K<sub>c1</sub> 480 and the same ramp solver (`web/ramp.js` is shared).
+
 ## v0.17.0 — 2026-12-31
 
 **Wrought aluminium now uses K<sub>c1</sub> 480 instead of 295.** Forces, torque, power and deflection read 1.63 times higher for the same cut. **Cuts that force, torque, power or deflection limit get slower; cuts limited by chip thickness, feed or rpm stay the same.**

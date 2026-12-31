@@ -1,6 +1,6 @@
 /* djr_cutoptimizer: helical ramp planning and machine-feed helpers for the panel.
  *
- * Owned by this repo (not synced from cutcalculator). A classic script like optimizer.js:
+ * Owned by djr_cutoptimizer (web/ramp.js); cutcalculator holds a copy (tools/sync_web.py). A classic script like optimizer.js:
  * in the palette it defines window.RampPlan; in Node, require() it.
  *
  * Geometry: the tool centre follows a helix of diameter dia and cuts full width from solid.
@@ -28,13 +28,17 @@
   /* Thinnest chip a ramp may take, as a share of the material's max chip: thinner,
      the edge rubs, heats the aluminium and welds it to the flutes. */
   const RAMP_CHIP_FRAC = 0.65;
-  /* Share of the force, torque and power limits a helix may use. The force model sees the side
-     teeth cutting a slot one lap deep; the end teeth's cut and recut chips come on top. */
+  /* Share of the force, torque and power limits a helix may use. Power and torque include the end
+     teeth (loadFactor); the rest is kept for recut chips: the 22 Dec helixes still measured about
+     1.1 to 1.5 times the power modelled here. */
   const LOAD_FRAC = 0.75;
   /* The helix an entry ramp should run on, as shares of the tool diameter: just under the tool
      (less its corner radii) so the hole is as wide as it gets with no post left standing in the
      middle, and no narrower than half the tool where Fusion has to shrink it. */
   const HELIX_D = 0.95, HELIX_MIN_D = 0.5;
+  /* Push along the spindle over the end teeth's cutting force. Three logged helixes gave 0.5 to 0.7
+     (22 and 28 Dec 2026, 1/4" 3-flute, 6061, about 20 N of noise). */
+  const END_PUSH = 0.65;
 
   const pos = v => typeof v === "number" && isFinite(v) && v > 0;
 
@@ -85,6 +89,23 @@
   /* Chip each end tooth takes (mm): how far the tool goes down between two teeth. Shown, not
      limited: under the edge's own sharpness the end face rubs, so air or coolant has to reach it. */
   function endChip(fz, angle) { return pos(fz) && pos(angle) ? fz * Math.sin(angle * RAD) : NaN; }
+
+  /* A helix's cutting power over the power of its side teeth's slot (full width, one lap deep).
+     The two sets of teeth share the metal by endShare; the end teeth's chip is far thinner, so each
+     mm³ costs them (chip ratio)^-mc more. Side chip: the slot's average, 2/π of the feed per tooth. The
+     feed cancels out, so this holds for every feed. The end teeth add torque and push, not side force:
+     round a full turn their side forces cancel. */
+  function loadFactor(D, dia, angle, mc) {
+    const s = endShare(D, dia);
+    if (!isFinite(s) || !pos(angle) || !(mc >= 0)) return NaN;
+    const post = Math.max(0, dia - D), swept = ((D + dia) * (D + dia) - post * post) / (4 * D * dia);
+    return swept * (1 - s + s * Math.pow(Math.sin(angle * RAD) * Math.PI / 2, -mc));
+  }
+
+  /* Push along the spindle (N) from the end teeth of a z-flute tool, each taking the chip h (mm). */
+  function endPush(D, z, h, kc1, mc) {
+    return pos(D) && pos(z) && pos(h) && pos(kc1) ? END_PUSH * z * D / 2 * h * kc1 * Math.pow(h, -mc) : NaN;
+  }
 
   /* The helix diameters to write for a tool of diameter D and corner radius r (mm):
      { dia, minDia }, rounded to 0.01 mm. */
@@ -156,8 +177,47 @@
   /* Minutes to ramp down depth mm at a given descent rate. */
   function rampMinutes(depth, descentRate) { return pos(depth) && pos(descentRate) ? depth / descentRate : NaN; }
 
-  return { HELIX_ANGLE, PITCH_MAX_D, RAMP_CHIP_FRAC, LOAD_FRAC, HELIX_D, HELIX_MIN_D,
-    finishChip, endShare, endChip, helixFor, helixSteps, holeShape, rpmForSpeed,
+  const f = (v, d) => isFinite(v) ? Number(v).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d }) : "–";
+  const g = (v, s) => !isFinite(v) ? "–" : v === 0 ? "0" : f(v, Math.min(Math.max(0, s - 1 - Math.floor(Math.log10(Math.abs(v)))), 4));
+  /* A helix's power and torque with the end teeth's cut added (k = loadFactor). */
+  function withEnds(c, k){ if(k > 0){ c.Pc *= k; c.Mc *= k; c.Fc *= k; } return c; }
+  /* One helix at one angle, as a full-width slot one lap deep: the lightest cut, i.e. the slowest feed
+     that keeps the min ramp chip and the min average chip, checked against every limit. The wider of
+     dias cuts the deeper lap, so it wins a tie.
+     slowOk: when the acceleration cap would thin the chip under that floor at full rpm, the spindle
+     slows to the speed that keeps it. { vf, edge, pitch: lap, dia, slowed (by that cap),
+     chipMin } or { skip }. */
+  function rampAt(C, t, Lo, dias, angle, slowOk, step){
+    let out = null;
+    const floor = Math.max(Lo.rampChip0 || 0, (Lo.hmMinBase || 0) / C.hmPerFz(t.D, t.D)) + (Lo.tir || 0);
+    for(const dia of dias){
+      const lap = pitch(dia, angle);
+      if(lap > maxPitch(t.D) + 1e-9) return { skip: `one lap of the helix would cut ${g(lap,2)} mm deep, over half the tool diameter` };
+      let r;
+      /* The end teeth's share of the power and torque comes off those limits. */
+      const k = loadFactor(t.D, dia, angle, t.mc);
+      const cap = accelFeedCap(Lo.accelMax, dia), accel = cap < (Lo.vfmax > 0 ? Lo.vfmax : Infinity);
+      const La = Object.assign({}, Lo, accel ? { vfmax: cap } : {});
+      ["Tmax","Pmax"].forEach(q => { if(La[q] > 0) La[q] /= k > 0 ? k : 1; });
+      if(accel && slowOk && floor > 0){
+        const nKeep = Math.floor(cap / (t.z * floor * 1.001));
+        if(nKeep > 0 && nKeep < (Lo.nmax > 0 ? Lo.nmax : Infinity)) La.nmax = nKeep;
+      }
+      try{ r = C.optimize(t, La, { aeLock: t.D, apLock: Math.max(lap, 0.01) }); }
+      catch(e){ return { skip: "the ramp couldn’t be optimized" }; }
+      if(!r.ok) return { skip: accel && r.n > 0 && rampFz(cap, r.n, t.z) < floor
+        ? `the max acceleration limit (${g(Lo.accelMax,3)} mm/s²) holds a Ø ${g(dia,3)} mm helix to ${f(cap,0)} mm/min, a ${g(rampFz(cap, r.n, t.z),2)} mm chip, under the min ramp chip` : r.reason };
+      /* optimize gives the fastest feed inside the limits; the lightest cut is the one at the floor. */
+      const n = r.best.n, vf = floor > 0 ? Math.min(r.best.vf, Math.ceil(floor * n * t.z - 1e-6)) : r.best.vf;
+      if(out && vf >= out.vf) continue;
+      const edge = withEnds(Object.assign({}, r.best, C.describe(C.normTool(t), n, t.D, Math.max(lap, 0.01), vf / (n * t.z), step || 0.1)), k);
+      out = { vf, edge, pitch: lap, dia, slowed: La.nmax !== Lo.nmax && n >= La.nmax - 1, chipMin: floor - (Lo.tir || 0) };
+    }
+    return out;
+  }
+
+  return { HELIX_ANGLE, PITCH_MAX_D, RAMP_CHIP_FRAC, LOAD_FRAC, HELIX_D, HELIX_MIN_D, END_PUSH,
+    finishChip, endShare, endChip, loadFactor, endPush, withEnds, rampAt, helixFor, helixSteps, holeShape, rpmForSpeed,
     maxPitch, minRampChip, evacuationRisk, pitch, descent, diameters,
     minChipAtFullFeed, rampFz, accelFeedCap, machineCompliance, rampMinutes };
 });

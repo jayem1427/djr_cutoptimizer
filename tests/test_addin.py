@@ -1501,7 +1501,7 @@ class DumpScript(_Base):
 
 class WebCopy(unittest.TestCase):
     def test_bundled_page_is_present(self):
-        for f in sync_web.FILES:
+        for f in sync_web.FILES + sync_web.OURS:
             self.assertTrue(os.path.isfile(os.path.join(ROOT, 'web', f)), f)
 
     @unittest.skipUnless(os.path.isdir(sync_web.SOURCE), 'cutcalculator checkout not next to this repo')
