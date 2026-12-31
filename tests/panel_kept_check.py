@@ -7,7 +7,7 @@ uses; needs Playwright, so pytest doesn't collect it:
 import os
 import sys
 
-from panel_safety_check import ERRS, FAILS, P, Panel, RAMP, check, rough, tool, working
+from panel_safety_check import ERRS, FAILS, P, Panel, RAMP, check, cut, mm, rough, stock, tool, working
 
 LIM = dict(Fmax=100, slopeMax=50)
 
@@ -100,9 +100,40 @@ def assumed_stickout():
     pg.close()
 
 
+def ramp_at_cutting_speed():
+    bore = cut(auto_holeTopDiameter=('10 mm', 10.0, True), plungeAngle=('2 deg', 2.0, True), useAngle=('true', True, True), **stock(0.0))
+    ops = [P('adaptive', dict(rough(2, 6), **RAMP), 'Rough', 1), P('bore', bore, 'Bore', 2)]
+    weld = 'Welded ramps happened at 24,000 rpm'
+    pg = Panel(ops, working(**LIM))
+    n = pg.best()['n']
+    off = pg.evaluate('results[opKey(ops[0])].ramp')
+    check('ramp switch off: the ramp speed is capped and nothing is said', off['n'] < n and weld not in pg.inner_text('#verdict'), (off['n'], n))
+    pg.evaluate("document.getElementById('more').open = true")
+    pg.check('#rampAtCut')
+    pg.idle()
+    on = pg.evaluate('results[opKey(ops[0])].ramp')
+    check('ramp switch on: the ramp runs at the cutting speed, same chip', on['n'] == n and abs(on['chip'] - off['chip']) < 1e-4, (on['n'], n, on['chip'], off['chip']))
+    check('... with the welded-ramp note', weld in pg.inner_text('#verdict'), pg.inner_text('#verdict'))
+    check('... and Apply writes it', pg.apply()[0]['rampN'] == n)
+    check('the switch is stored with the limits', pg.stored()['__working']['limits']['rampAtCut'] is True)
+    pg.click('#next')
+    pg.idle()
+    check('a bore runs at the cutting speed too', pg.best()['n'] == 24000 and weld in pg.inner_text('#verdict'), (pg.best(), pg.inner_text('#verdict')))
+    pg.uncheck('#rampAtCut')
+    pg.idle()
+    check('... and at the ramp speed with it off', pg.best()['n'] < 13000 and weld not in pg.inner_text('#verdict'), pg.best())
+    pg.close()
+    # A max feed the ramp's chip can't be kept under at full speed: today's lower speed, and why.
+    pg = Panel(ops[:1], working(vfmax=1500, rampAtCut=True, **LIM))
+    r = pg.evaluate('results[opKey(ops[0])].ramp')
+    v = pg.inner_text('#verdict')
+    check('a rule fails at cutting speed: the lower speed stays, with the reason', r['n'] < 13000 and 'Not at cutting speed: the feed rate limit.' in v and weld not in v, (r.get('n'), r.get('skip'), v))
+    pg.close()
+
+
 def main():
     from playwright.sync_api import sync_playwright
-    parts = [kept_and_free, calibration, assumed_stickout]
+    parts = [kept_and_free, calibration, assumed_stickout, ramp_at_cutting_speed]
     with sync_playwright() as pw:
         Panel.browser = pw.chromium.launch()
         for part in parts:
