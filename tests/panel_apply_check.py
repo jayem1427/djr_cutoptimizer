@@ -196,6 +196,7 @@ def main():
         print('--- confirm, helix unticked\n' + t)
         check('unticked: the helix stays and says so', 'Ramp helix stays Ø 15 mm' in t, t)
         page.check('#helixChk')
+        page.wait_for_timeout(600)                 # a confirm within 500 ms of arming is ignored
         page.click('#apply')
         page.wait_for_timeout(600)
         item = calls('apply')[-1]['items'][0]
@@ -238,6 +239,7 @@ def main():
         keeps = page.locator('#applybox input[data-keep]')
         check('one keep box per finish op', keeps.count() == 2, keeps.count())
         keeps.nth(0).check()
+        page.wait_for_timeout(600)
         page.click('#apply')
         page.wait_for_timeout(600)
         items = {i['id']: i for i in calls('apply')[-1]['items']}
@@ -259,10 +261,11 @@ def main():
         page.wait_for_timeout(1500)
         check('a typed depth gives a result', page.inner_text('#o_vf').strip() not in ('', '–'), page.inner_text('#verdict'))
         saved = (page.evaluate('window.__limits') or {}).get('__working', {}).get('helix', {})
-        check('the depth is stored in the overrides', saved.get('geom:Setup1␟Pocket one depth␟#4', {}).get('ap') == 4, saved)
+        check('the depth is stored in the overrides', saved.get('geom:␞Setup1␟Pocket one depth␟#4', {}).get('ap') == 4, saved)
         page.click('#apply')
         print('--- confirm (single depth)\n' + box(), '| button:', page.inner_text('#apply'))
         if page.inner_text('#apply').startswith('Confirm'):
+            page.wait_for_timeout(600)
             page.click('#apply')
         page.wait_for_timeout(600)
         last = calls('apply')[-1]['items']
@@ -303,6 +306,7 @@ def bore_checks(pw):
     check('bore: optimized with a result', page.inner_text('#o_vf').strip() not in ('', '–'), v)
     page.click('#apply')
     if page.inner_text('#apply').startswith('Confirm'):
+        page.wait_for_timeout(600)
         page.click('#apply')
     page.wait_for_timeout(600)
     it = calls('apply')[-1]['items'][0]
@@ -329,6 +333,7 @@ def bore_checks(pw):
           and abs(float(page.inner_text('#o_ap')) - 1.6) < 0.01 and '°' not in v.split('BORE')[1].split('\n')[1], (v, page.inner_text('#o_ap')))
     page.click('#apply')
     if page.inner_text('#apply').startswith('Confirm'):
+        page.wait_for_timeout(600)
         page.click('#apply')
     page.wait_for_timeout(600)
     it = calls('apply')[-1]['items'][0]
