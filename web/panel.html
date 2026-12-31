@@ -1658,7 +1658,7 @@ function applyItem(p, o){
     /* A depth or width typed under Current only describes the cut when Fusion has no parameter
        for it (single depth, single pass): there is nothing to write then. */
     const k = keeps(p), g2 = geomOverride(p), src = p.src || {};
-    if(p.kind !== "slot"){ if(!k.ae) it.ae = b.ae; else if(isFinite(g2.ae) && src.ae) it.ae = g2.ae; }
+    if(p.kind !== "slot"){ if(!k.ae) it.ae = b.ae; else if(isFinite(g2.ae) && src.ae) it.ae = Math.min(g2.ae, p.tool.D); }   // never wider than the tool the feeds are for
     if(!k.ap && !p.singleDepth) it.ap = b.ap; else if(isFinite(g2.ap) && src.ap && realDepth(p) === undefined) it.ap = g2.ap;
   }
   if(ps !== "rough" && o.keepStock) it.keepStock = true;

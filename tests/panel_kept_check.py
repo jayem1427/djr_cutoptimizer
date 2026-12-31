@@ -66,6 +66,19 @@ def kept_and_free():
     pg.close()
 
 
+def typed_wider_than_the_tool():
+    pg = Panel([adaptive()], working(**LIM))
+    pg.check('#keepAe')
+    pg.enter('c_ae', '20')
+    it = pg.apply()[0]
+    check('a stepover typed wider than the tool is written as the tool diameter', abs(it['ae'] - mm_D(pg)) < 1e-9, it)
+    pg.close()
+
+
+def mm_D(pg):
+    return pg.evaluate('ops[0].tool.D')
+
+
 SNAP = """(() => { const p = ops[0], R = results[opKey(p)], c = x => x && [x.n, x.vf, x.ae, x.ap, x.peak, x.Pc, x.defl, x.forces && x.forces[900]];
   return JSON.stringify([c(R.cur), c(R.opt.best), R.ramp && [R.ramp.n, R.ramp.vf, R.ramp.edge.peak]]); })()"""
 
@@ -133,7 +146,7 @@ def ramp_at_cutting_speed():
 
 def main():
     from playwright.sync_api import sync_playwright
-    parts = [kept_and_free, calibration, assumed_stickout, ramp_at_cutting_speed]
+    parts = [kept_and_free, typed_wider_than_the_tool, calibration, assumed_stickout, ramp_at_cutting_speed]
     with sync_playwright() as pw:
         Panel.browser = pw.chromium.launch()
         for part in parts:
