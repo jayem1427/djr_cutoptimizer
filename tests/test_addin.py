@@ -100,7 +100,7 @@ def _install_fake_adsk():
 _install_fake_adsk()
 
 from djr_cutoptimizer.commands.optimizer import cam_mapping, profiles  # noqa: E402
-from djr_cutoptimizer.commands.optimizer.palette_command import OptimizerCommand, palette_url  # noqa: E402
+from djr_cutoptimizer.commands.optimizer.palette_command import OptimizerCommand, _doc_key, palette_url  # noqa: E402
 import sync_web  # noqa: E402
 
 
@@ -1121,6 +1121,250 @@ class _Base(unittest.TestCase):
 ORIGINAL = ('24000 rpm', '6278 mm/min')
 
 
+class Fingerprint(_Base):
+    """Feeds are only written to the document, tool and cut they were computed for."""
+    def test_payload_carries_doc_and_fp(self):
+        op = _fake_op()
+        r = self.read(_doc_with('A', op), op)
+        p = r['ops'][0]
+        self.assertIsInstance(p['fp'], str)
+        self.assertTrue(p['doc'] and p['doc'] == r['doc'])
+        op.parameters.itemByName('tool_spindleSpeed').expression = '9000 rpm'
+        again = self.read(_State.document, op)['ops'][0]
+        self.assertEqual((again['fp'], again['doc']), (p['fp'], p['doc']))     # rpm isn't part of it
+
+    def test_two_untitled_documents_have_different_keys(self):
+        a, b = _fake_op(), _fake_op()
+        ka = self.read(_doc_with('Untitled', a), a)['doc']
+        kb = self.read(_doc_with('Untitled', b), b)['doc']
+        self.assertNotEqual(ka, kb)
+
+    def test_a_new_wrapper_of_the_same_document_is_the_same_document(self):
+        class Wrapper:
+            def __init__(self, d):
+                self._d = d
+
+            def __getattr__(self, n):
+                return getattr(self._d, n)
+
+            def __eq__(self, other):
+                return isinstance(other, Wrapper) and other._d is self._d
+        op = _fake_op()
+        d = _doc_with('Untitled', op)
+        p = self.read(Wrapper(d), op)['ops'][0]
+        _State.document = Wrapper(d)
+        self.assertEqual(OptimizerCommand.apply([self.item(p)], 0.05)['applied'], 1)
+
+    def test_apply_refused_in_another_document(self):
+        for echo in (True, False):
+            with self.subTest(echo=echo):
+                self.setUp()
+                a, b = _fake_op(), _fake_op(tool_rows=_SMALL_TOOL)
+                A, B = _doc_with('Untitled', a), _doc_with('Untitled', b)
+                p = self.read(A, a)['ops'][0]
+                _State.document, _State.selections = B, []
+                r = OptimizerCommand.apply([self.item(p, echo)], 0.05)
+                self.assertFalse(r['ok'])
+                self.assertIn('another document', r['reason'])
+                self.assertEqual((self.speeds(a), self.speeds(b)), (ORIGINAL, ORIGINAL))
+                a.isValid = False                                             # A closed
+                self.assertFalse(OptimizerCommand.apply([self.item(p, echo)], 0.05)['ok'])
+                self.assertEqual(self.speeds(b), ORIGINAL)
+
+    def test_cached_operation_of_another_document_is_never_written(self):
+        a, b = _fake_op(), _fake_op()
+        A, B = _doc_with('A', a), _doc_with('B', b)
+        p = self.read(A, a)['ops'][0]
+        _State.document = B
+        OptimizerCommand.apply([dict(self.item(p), doc=_doc_key(B))], 0.05)
+        self.assertEqual(self.speeds(a), ORIGINAL)
+
+    def test_apply_refused_when_the_tool_or_cut_changed(self):
+        def swap_tool(op):
+            op.tool = types.SimpleNamespace(parameters=_Params(list(_SMALL_TOOL)))
+
+        def deeper(op):
+            op.parameters.itemByName('maximumStepdown').expression = '18 mm'
+        for change in (swap_tool, deeper):
+            for echo in (True, False):
+                with self.subTest(change=change.__name__, echo=echo):
+                    self.setUp()
+                    a, b = _fake_op(name='one'), _fake_op(name='two')
+                    A = _doc_with('A', a, b)
+                    pa, pb = self.read(A, a, b)['ops']
+                    change(a)
+                    r = OptimizerCommand.apply([self.item(pa, echo), self.item(pb, echo)], 0.05)
+                    self.assertIn('changed in Fusion', r['results'][0]['reason'])
+                    self.assertEqual(self.speeds(a), ORIGINAL)
+                    self.assertEqual(self.speeds(b), ('20000 rpm', '5000 mm/min'))
+                    # still refused on a second try: the refused apply didn't remember the new state
+                    self.assertEqual(OptimizerCommand.apply([self.item(pa, echo)], 0.05)['applied'], 0)
+
+    def test_preset_and_material_refused_in_another_document(self):
+        a, b = _fake_op(), _fake_op()
+        a.tool.presets, b.tool.presets = _Presets(), _Presets()
+        A, B = _doc_with('A', a), _doc_with('B', b)
+        p = self.read(A, a)['ops'][0]
+        _State.document = B
+        for extra in ({'doc': p['doc'], 'fp': p['fp']}, {}):
+            r = OptimizerCommand.save_preset(dict(extra, id=p['id'], name='x', values={'n': 20000, 'vf': 5000}))
+            self.assertFalse(r['ok'])
+            self.assertIn('another document', r['reason'])
+        args = types.SimpleNamespace(action='setMaterial', returnData='',
+                                     data=json.dumps({'material': 'Steel', 'setups': ['Setup1'], 'doc': p['doc']}))
+        OptimizerCommand.onHTML(args)
+        self.assertIn('another document', json.loads(args.returnData)['reason'])
+        self.assertEqual(OptimizerCommand.set_material('Steel', ['Setup1'])['ok'], False)
+        self.assertEqual((a.parentSetup.attributes.store, b.parentSetup.attributes.store), ({}, {}))
+        self.assertEqual(len(a.tool.presets.items) + len(b.tool.presets.items), 0)
+
+    def test_preset_refused_when_the_tool_changed(self):
+        a = _fake_op()
+        a.tool.presets = _Presets()
+        p = self.read(_doc_with('A', a), a)['ops'][0]
+        a.tool = types.SimpleNamespace(parameters=_Params(list(_SMALL_TOOL)), presets=_Presets())
+        r = OptimizerCommand.save_preset({'id': p['id'], 'name': 'x', 'doc': p['doc'], 'fp': p['fp'],
+                                          'values': {'n': 20000, 'vf': 5000}})
+        self.assertIn('changed in Fusion', r['reason'])
+        self.assertEqual(a.tool.presets.items, [])
+
+    def test_preset_needs_a_flute_count(self):
+        a = _fake_op(tool_rows=[('tool_diameter', '6 mm', 0.6)])
+        a.tool.presets = _Presets()
+        p = self.read(_doc_with('A', a), a)['ops'][0]
+        item = {'id': p['id'], 'name': 'x', 'doc': p['doc'], 'fp': p['fp'], 'values': {'n': 20000, 'vf': 5000}}
+        for bad in ({}, {'z': 0}, {'z': True}):
+            r = OptimizerCommand.save_preset(dict(item, **bad))
+            self.assertFalse(r['ok'], bad)
+            self.assertIn('flute', r['reason'])
+        self.assertTrue(OptimizerCommand.save_preset(dict(item, z=3))['ok'])
+
+
+class _Boom:
+    @property
+    def count(self):
+        return 1
+
+    def item(self, i):
+        raise RuntimeError('InternalValidationError')
+
+
+class BatchAndRevert(_Base):
+    def two(self):
+        a, b = _fake_op(name='one'), _fake_op(name='two')
+        A = _doc_with('A', a, b)
+        ps = self.read(A, a, b)['ops']
+        return A, a, b, ps
+
+    def test_an_exception_on_one_op_leaves_the_others_applied_and_revertible(self):
+        for bad in (0, 1):
+            with self.subTest(bad=bad):
+                self.setUp()
+                A, a, b, ps = self.two()
+                ops = [a, b]
+                ops[bad].parameters = _Boom()
+                good = ops[1 - bad]
+                r = OptimizerCommand.apply([self.item(x) for x in ps], 0.05)
+                self.assertTrue(r['ok'], r)
+                self.assertEqual((r['applied'], r['failed'], r['canRevert']), (1, 1, True))
+                self.assertIn('InternalValidationError', r['results'][bad]['reason'])
+                self.assertEqual(A.cam.generated, [good])
+                self.assertTrue(OptimizerCommand.revert()['ok'])
+                self.assertEqual(self.speeds(good), ORIGINAL)
+
+    def test_an_exception_after_writing_restores_that_op(self):
+        A, a, b, ps = self.two()
+        real_write = OptimizerCommand._write_one
+
+        def write(op, name, expr, kind, target, snap):
+            err = real_write(op, name, expr, kind, target, snap)
+            if op is b and name == 'tool_feedCutting':
+                raise RuntimeError('late')
+            return err
+        with mock.patch.object(OptimizerCommand, '_write_one', side_effect=write):
+            r = OptimizerCommand.apply([self.item(x) for x in ps], 0.05)
+        self.assertEqual((r['applied'], r['failed']), (1, 1))
+        self.assertEqual(self.speeds(b), ORIGINAL)
+        self.assertEqual(self.speeds(a), ('20000 rpm', '5000 mm/min'))
+
+    def test_an_op_that_cannot_be_put_back_stays_revertible(self):
+        a = _fake_op()
+        p = self.read(_doc_with('A', a), a)['ops'][0]
+        _Param.refuse = {'5000 mm/min', '24000 rpm'}           # the feed is refused, then the rpm restore
+        r = OptimizerCommand.apply([self.item(p)], 0.05)
+        self.assertEqual((r['applied'], r['canRevert']), (0, True))
+        self.assertIn('could NOT', r['results'][0]['reason'])
+        _Param.refuse = set()
+        self.assertTrue(OptimizerCommand.revert()['ok'])
+        self.assertEqual(self.speeds(a), ORIGINAL)
+
+    def test_incomplete_revert_can_be_retried(self):
+        A, a, b, ps = self.two()
+        OptimizerCommand.apply([self.item(x) for x in ps], 0.05)
+        b_boom, b.parameters = b.parameters, _Boom()
+        b.parameters.itemByName = mock.Mock(side_effect=RuntimeError('gone'))
+        _Param.refuse = {'24000 rpm'}
+        r = OptimizerCommand.revert()
+        self.assertEqual((r['ok'], r['canRevert']), (False, True), r)
+        self.assertEqual(self.speeds(a), ('20000 rpm', '6278 mm/min'))
+        b.parameters, _Param.refuse = b_boom, set()
+        r = OptimizerCommand.revert()
+        self.assertEqual((r['ok'], r['canRevert'], r['reverted']), (True, False, 2), r)
+        self.assertEqual([w['name'] for w in r['results'][0]['written']], ['tool_spindleSpeed'])
+        self.assertEqual((self.speeds(a), self.speeds(b)), (ORIGINAL, ORIGINAL))
+
+    def test_revert_refused_in_a_same_named_document(self):
+        a, b = _fake_op(), _fake_op()
+        A, B = _doc_with('Untitled', a), _doc_with('Untitled', b)
+        p = self.read(A, a)['ops'][0]
+        OptimizerCommand.apply([self.item(p)], 0.05)
+        a.isValid = False
+        _State.document = B
+        r = OptimizerCommand.revert()
+        self.assertEqual((r['ok'], r['wrongDocument'], r['canRevert']), (False, True, True))
+        self.assertEqual(self.speeds(b), ORIGINAL)
+
+    def test_failed_regeneration_is_said(self):
+        a = _fake_op()
+        A = _doc_with('A', a)
+        p = self.read(A, a)['ops'][0]
+        A.cam.generateToolpath = mock.Mock(side_effect=RuntimeError('nope'))
+        for r in (OptimizerCommand.apply([self.item(p)], 0.05), OptimizerCommand.revert()):
+            self.assertEqual((r['ok'], r['generating']), (True, False))
+            self.assertIn('by hand', r['warning'])
+            self.assertEqual(r['reason'], r['warning'])
+
+    def test_suppressed_operations_are_written_but_not_generated(self):
+        A, a, b, ps = self.two()
+        b.isSuppressed = True
+        r = OptimizerCommand.apply([self.item(x) for x in ps], 0.05)
+        self.assertEqual((r['applied'], r['generating']), (2, True))
+        self.assertIn('suppressed', r['warning'].lower())
+        self.assertEqual(A.cam.generated, [a])
+        a.isSuppressed = True
+        r = OptimizerCommand.revert()
+        self.assertEqual((r['ok'], r['generating']), (True, False))
+        self.assertIn('suppressed', r['reason'].lower())
+
+    def test_unreadable_current_value_is_not_overwritten(self):
+        a = _fake_op()
+        p = self.read(_doc_with('A', a), a)['ops'][0]
+        class Deaf(_Param):
+            @property
+            def expression(self):
+                raise RuntimeError('cannot read')
+
+            @expression.setter
+            def expression(self, e):
+                self.wrote = e
+        q = a.parameters.itemByName('tool_feedCutting')
+        q.__class__ = Deaf
+        r = OptimizerCommand.apply([self.item(p)], 0.05)
+        self.assertEqual(r['applied'], 0)
+        self.assertFalse(hasattr(q, 'wrote'))
+        self.assertEqual(a.parameters.expr('tool_spindleSpeed'), '24000 rpm')
+
+
 class OutOfRange(unittest.TestCase):
     SRC = {'n': 'tool_spindleSpeed', 'vf': 'tool_feedCutting', 'ae': 'optimalLoad', 'ap': 'maximumStepdown'}
 
@@ -1194,6 +1438,27 @@ class ProfileSafety(_Base):
             self.assertNotIn('Infinity', text)
             self.put(d, '{"items": {"a": NaN, "b": 1e999}}')
             self.assertEqual(profiles.load(d), {'a': None, 'b': None})
+
+    def test_save_limits_without_items_keeps_the_file(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(profiles, 'data_dir', return_value=d):
+            profiles.save({'keep': 1})
+            args = types.SimpleNamespace(action='saveLimits', returnData='', data='{broken')
+            OptimizerCommand.onHTML(args)
+            self.assertFalse(json.loads(args.returnData)['ok'])
+            self.assertEqual(profiles.load(), {'keep': 1})
+
+    def test_the_notice_reaches_the_panel_with_the_selection(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(profiles, 'data_dir', return_value=d):
+            profiles.take_notice()
+            self.put(d, '{nope')
+            get = types.SimpleNamespace(action='getLimits', returnData='', data='')
+            OptimizerCommand.onHTML(get)
+            self.assertEqual(json.loads(get.returnData), {})
+            op = _fake_op()
+            _State.document, _State.selections = _doc_with('A', op), [op]
+            read = types.SimpleNamespace(action='readOps', returnData='', data='')
+            OptimizerCommand.onHTML(read)
+            self.assertIn('limit_profiles.bad-1.json', json.loads(read.returnData)['note'])
 
 
 class DumpScript(_Base):
