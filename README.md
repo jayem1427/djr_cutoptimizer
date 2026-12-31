@@ -40,11 +40,13 @@ To upgrade, replace the folder, then **Stop** and **Run** the add-in (or restart
 7. Check the tool's **helix** and **stickout** under Operation. Fusion tools often lack them; values marked *assumed* are guesses (helix 45°, stickout 1.25 × flute length). Enter them once per tool. The **flute count** comes from the tool library, so make sure the tool is set up correctly there. A warning appears when the tool's description states another count.
 8. Set each operation's **pass**: **Rough**, **Wall finish** or **Floor finish** (see below).
 9. Click **Apply** (or **Apply to N ops** in bulk). With nothing to warn about, click again within 4 s to confirm. Otherwise a box above the footer lists what will be overwritten and stays until you press **Confirm** or **Cancel** (see *The confirm step*). Spindle speed and cutting feed are written and the toolpaths regenerate. A box then lists every parameter written, old value → new value.
-10. Apply greys out until there's something new to write: change a limit, the pass or the selection. While it is grey, the footer says why ("Apply is off: Fusion already holds these values"). **Revert** puts the last Apply back.
+10. Apply greys out until there's something new to write: change a limit, the pass or the selection. While it is grey, the footer says why ("Apply is off: Fusion already holds these values"). **Revert** puts the last Apply back. If the document or the operation changed since the panel read it, nothing is written and the panel says so.
 
 Tools and geometry are still assigned by hand in Fusion; the add-in only sets feeds, speeds and finishing stock.
 
-**What stays fixed:** an adaptive keeps its stepdown, and a contour or slot keeps its stepover. A slot's stepover is always the tool diameter. Bulk keeps both. Untick **Keep stepover** / **Keep stepdown** to let the optimizer change them; Apply then writes them too.
+**What stays fixed:** an adaptive keeps its stepdown, and a contour or slot keeps its stepover. A slot's stepover is always the tool diameter. Bulk keeps both. Untick **Keep stepover** / **Keep stepdown** to let the optimizer change them; Apply then writes them too. The verdict says which were kept, and shows the free cut when it is at least 10% faster.
+
+**Real depth** (adaptives and pockets): type the depth that is really cut when the stock is shallower than the stepdown. It is used for the maths; Fusion is not changed.
 
 ### Rough and finish passes
 
@@ -148,6 +150,7 @@ The **Limits** section starts with **Machine**, **Profile** and **Material**, th
 
 | Limit | Default | What it means |
 |---|---|---|
+| Force calibration | 1 when blank | Measured load ÷ the panel's force, 0.3 to 5. Multiplies the material's cutting force everywhere: cuts, ramps, bores and graphs. |
 | Max stepover | 40% of Ø | The largest stepover the optimizer may choose; it doesn't touch a stepover you keep, or slots. On adaptives it also stays under Fusion's own cap (optimal load + load deviation ≤ 99% of Ø). Without it, generous force limits let the optimizer pick near full-width cuts. |
 | Max tool deflection | 1% of Ø when blank | Tool deflection at the peak force (see *How it works*). The blank default, 1% of the tool diameter (0.04 mm on a 4 mm tool, 0.06 mm on 6 mm), is a common roughing rule: at 4×D stickout it keeps the bending stress near 13% of carbide's rupture strength, far from fatigue. It mostly holds back small tools on long stickouts. Type a value to replace it. |
 | Min / Max cutting speed | none | The cutting (surface) speed window at the tool's edge, in m/min. The max caps the rpm on large tools. |
@@ -165,6 +168,8 @@ The **Limits** section starts with **Machine**, **Profile** and **Material**, th
 | Min ramp chip | 65% of the max chip when blank | Thinnest chip (feed per tooth) the side teeth may take on a helix. Thinner chips rub, heat aluminium and weld it to the flutes. |
 | Bore finish pass | 0.2 mm when blank; 0 = leave the bore's finishing pass as it is | Stock the roughing helix of a bore leaves on the wall for Fusion's finishing pass, a full-depth circle. Without it the helix sets the hole size and whatever the tool was pushed off stays on the wall. A bore that already has a finishing pass keeps its own stepover. |
 | Max ramp speed | the material's when blank: 244 m/min for aluminium, none otherwise; 0 = no cap | Fastest cutting speed on a helix. It sets the ramp spindle speed of an entry ramp and the spindle speed of a bore. |
+
+*Ramp at cutting speed* (off): entry ramps and bores run at the cutting speed instead of *Max ramp speed* when every other helix rule still passes there. It saves the spindle speed changes. Welded ramps on the test machine happened at 24,000 rpm, so watch the chips.
 
 **More limits: Finish**
 
@@ -244,7 +249,7 @@ The model is Sandvik Coromant's specific-cutting-force model, shared with [djr_c
 - Adaptive toolpaths go above the nominal engagement in corners. The optimizer uses the nominal optimal load, so leave margin on the force limit.
 - Forces are tangential only. The resultant force is typically 1.1–1.3× higher.
 - Very thin stepovers allow very high feeds. Set **Max feed** to your machine's real limit.
-- Drilling, circular milling, threading, chamfering, engraving and 3D finishing are refused, because the side-milling model doesn't cover them.
+- Drilling, circular milling, threading, chamfering, engraving and 3D finishing are refused, because the side-milling model doesn't cover them. So is a contour cut with a chamfer mill, drill or other tool that isn't an end mill.
 - A bore's finishing passes aren't optimized separately: they run at the roughing feed and rpm. The depth of the hole isn't read, so the chip-evacuation warning doesn't fire on bores.
 
 ## Status
@@ -253,7 +258,7 @@ The model is Sandvik Coromant's specific-cutting-force model, shared with [djr_c
 |---|---|
 | Checked in Fusion (Windows) | The toolbar button and the panel load (v0.3), and the v0.5 panel shows a tool's flute count from the tool library. Reading a real 3D Adaptive roughing operation, and Apply on it in v0.4.1: spindle speed, feed and stepover were written, read back and the toolpath regenerated. |
 | Parameter names | **Verified** against a dump of 28 real operations (Fusion 2706): adaptive, 2D adaptive, contour, pocket, face, bore, chamfer. See [docs/cam_params](docs/cam_params/README.md) for every name and unit the add-in uses. No slot operation has been dumped yet. |
-| Verified by tests | The model and optimizer against the Sandvik and HSM reference cuts and the helical-ramp helpers (32 Node tests: 19 for the model, 13 for the helix). 78 Python tests, including payloads built from the real dump, against a fake Fusion API: reading operations (bores included), expanding setups, skipping unsupported operations, storing the material, limit profiles, and no crash with no document, no CAM data or nothing selected. For Apply, they also cover the write plan for each pass type, read-back checks, rollback when Fusion refuses a value or a parameter is locked, partial bulk applies, and Revert. The panel itself is driven by a fake Fusion bridge in headless Chrome (`tests/panel_apply_check.py`, 58 checks, run by hand): the confirm box, the payload sent to Fusion, the written report and Copy report, Revert, bulk, the flute warning, single-depth operations and bores (no pass picker, the angle written only with Use Ramp Angle on, a typed hole Ø). |
+| Verified by tests | The model and optimizer against the Sandvik and HSM reference cuts and the helical-ramp helpers (Node tests). Python tests, including payloads built from the real dump, against a fake Fusion API: reading operations (bores included), expanding setups, skipping unsupported operations, storing the material, limit profiles, and no crash with no document, no CAM data or nothing selected. For Apply, they also cover the write plan for each pass type, read-back checks, rollback when Fusion refuses a value or a parameter is locked, partial bulk applies, and Revert. The panel itself is driven by a fake Fusion bridge in headless Chrome (`tests/panel_apply_check.py`, 58 checks, run by hand): the confirm box, the payload sent to Fusion, the written report and Copy report, Revert, bulk, the flute warning, single-depth operations and bores (no pass picker, the angle written only with Use Ramp Angle on, a typed hole Ø). |
 | Not run in Fusion yet | Bores (v0.9): reading one and Apply writing its rpm, feed and `plungeAngle`, checked only against the fake API. The parameter names match all 7 bores in the Fusion 2706 dump. Writing (as opposed to reading) the finish stock, ramp feed and ramp rpm; tool presets (the API calls are from Autodesk's reference: `Tool.presets.add`, `DocumentToolLibrary.update`, `Operation.toolPreset`, `ToolLibraries.updateToolLibrary`); Revert and its read-back; bulk Apply; the confirm box's options (Keep stock to leave, setting the ramp helix); the v0.5.1 panel background fix (#6). Every write is read back, and an operation that doesn't match is put back as it was. |
 
 **After a Fusion update, or for a strategy not dumped yet:** run the `djr_dump_cam_params` script from the release (Scripts tab → **+** → the unzipped folder → **Run**) and add its output to `docs/cam_params/`.
@@ -265,13 +270,14 @@ The model is Sandvik Coromant's specific-cutting-force model, shared with [djr_c
 
 ## Development
 
-`web/panel.html` is the panel and lives here. `web/optimizer.js` is shared with [jayem1427/cutcalculator](https://github.com/jayem1427/cutcalculator), and the two copies are the same file (`VERSION` 1.2.0; on the calculator's `sync-optimizer-1.2.0` branch until it is merged). Change the model in one repo and copy it to the other; `tools/sync_web.py --check` and the `WebCopy::test_in_sync_with_calculator` test fail when they differ.
+`web/panel.html` is the panel and lives here. `web/optimizer.js` is shared with [jayem1427/cutcalculator](https://github.com/jayem1427/cutcalculator), and the two copies are the same file (`VERSION` 1.3.0). Change the model in one repo and copy it to the other; `tools/sync_web.py --check` and the `WebCopy::test_in_sync_with_calculator` test fail when they differ.
 
 ```bash
 python tools/sync_web.py            # copy optimizer.js from ../cutcalculator
 python -m pytest                    # add-in tests (stdlib unittest; pytest optional)
 node --test tests/web_optimizer.test.js tests/web_ramp.test.js
-python tests/panel_apply_check.py   # the panel in headless Chrome (needs Playwright)
+python tests/panel_apply_check.py   # the panel in headless Chrome (needs Playwright); also
+                                    # panel_safety_check, panel_kept_check and panel_fuzz_check
 python tools/build_release.py       # dist/djr_cutoptimizer-vX.Y.Z.zip
 ```
 

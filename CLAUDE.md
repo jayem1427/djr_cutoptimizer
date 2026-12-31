@@ -7,7 +7,7 @@ A Fusion add-in (Python) that opens the djr_cutcalculator page in a palette, fil
 | What | Where |
 |---|---|
 | This repo | `jayem1427/djr_cutoptimizer`, branch `main`. The repo root **is** the add-in folder. |
-| Model source | `jayem1427/cutcalculator` (`optimizer.js` and its Node tests) and `web/optimizer.js` here are the same file, `VERSION` 1.2.0 on the calculator's `sync-optimizer-1.2.0` branch (its `main` is 1.1.0 until that branch is merged). Change the model in one repo, copy it to the other in the same sitting (`tools/sync_web.py` copies calculator -> add-in), and keep both test files in step. `web/panel.html` is owned here. |
+| Model source | `jayem1427/cutcalculator` (`optimizer.js` and its Node tests) and `web/optimizer.js` here are the same file, `VERSION` 1.3.0. Change the model in one repo, copy it to the other in the same sitting (`tools/sync_web.py` copies calculator -> add-in), and keep both test files in step. `web/panel.html` is owned here. |
 | Installed add-in | `%APPDATA%\Autodesk\Autodesk Fusion 360\API\AddIns\djr_cutoptimizer\` |
 | Limit profiles | `%APPDATA%\djr_cutoptimizer\limit_profiles.json` (Mac: `~/Library/Application Support/djr_cutoptimizer/`) |
 | Material per setup | setup attribute group `djr_cutcalc`, name `material` |
@@ -49,6 +49,11 @@ tests/               test_addin.py (stdlib unittest with a fake adsk), web_optim
 - **Bore finish pass** (`boreFinishPlan`, `RampPlan.finishChip`; limit `boreFinish`, blank = 0.2 mm, 0 = off): a bore with `doFinishingPasses` off and a writable `bore.finishSrc` ({flag, stepover}) is optimized with that stepover left on the wall, and Apply sends `boreFinish` (plan_writes ticks the flag, then writes the stepover). A bore that already finishes keeps its stepover. Fusion's finishing pass is one full-depth circle at the cutting feed (read from a 2707 post); its force isn't modelled because the hole depth isn't in the payload.
 - **Feed reached** (`feedReach`, %): `effLimits` raises hmMin to hmMin·100/pct so the min chip holds where the planner slows down; `hmMinBase` keeps the raw value for the ramp.
 - **Tool presets** (`save_preset`): finds the op's tool in `cam.documentToolLibrary` by `toJson()` guid (else `op.tool`), `tool.presets.itemsByName(name)` (case-insensitive) or `presets.add()`, writes `cam_mapping.preset_writes` (preset params `tool_spindleSpeed`, `tool_feedCutting`, `tool_rampSpindleSpeed`, `tool_feedRamp`, `tool_stepover`, `tool_stepdown`), commits with `documentToolLibrary.update(tool)`, then optionally `op.toolPreset = …` and, for `library`, the same preset on the guid-matched tool in local and cloud libraries via `CAMManager.get().libraryManager.toolLibraries` + `updateToolLibrary(url, lib)`. All from Autodesk's API reference; **not yet run in Fusion**. Each op payload carries `preset` (the op's preset name).
+- **Document and fingerprint:** each op payload carries `doc` and `fp` (`cam_mapping`'s fingerprint of the values the answer depends on). Apply and savePreset send them back; Python refuses with `wrongDocument` or a changed-op reason. A new input that changes the answer must go into the fingerprint.
+- **Overrides:** `geom:`/`pass:` keys are `<doc>␞<op key>`; `geom` holds `ae`, `ap`, `hole`, `depth` and `was` (Fusion's value when typed; a different one drops the override). `depth` is `realDepth`: the ap of the maths, counts as kept, never written. `z:` is `{z, lib}`. Newest 200 kept.
+- **Number fields** all go through `parseNum` (blank = undefined, junk = NaN and refused); `num(id)` reads the last committed value, not what is half typed.
+- **`freeCut`** runs after the main results in `run()`; a freed stepdown is capped at the current one. `kcal` multiplies kc1 in `toolOf`. `rampAtCut` is stored like `usePow`; `rampCut`/`optimizeBore` wrap the `*Fit` functions.
+- **Damaged profiles** are set aside as `limit_profiles.bad-<n>.json`.
 - **Apply state:** `pending(p)` compares what Apply would write (rounded as Python writes it, plus finish stock and ramp) with what Fusion holds; Apply is disabled when nothing differs, (the helix change counts). `renderApply` puts the reason it is disabled in the button's title and in the footer line (`applyWhy`, painted by `paintStatus`).
 - **Confirm box** (`confirmHtml`, `#applybox`): the first click arms Apply. With nothing to say it disarms after 4 s; otherwise the box lists, per op, stock to leave a finish pass would overwrite (`stockChange`, with *Keep stock to leave* → `keepStock`), linked parameters, a flute mismatch, and the helix change with a ticked *Set the ramp helix just under the tool* (`helixPlan` → `rampDia`/`rampMinDia`), and stays until Confirm or Cancel. After Apply or Revert the same box shows the report (`reportHtml`, `reportText` for *Copy report*).
 - **Where messages go:** `setStatus` (footer, green) for successes: Apply, Revert, saved limits, saved material. `setMsg(t)` (`#msg`, amber with a warning icon) for problems only; `setMsg(t, "info")` for neutral notes.
@@ -64,8 +69,11 @@ tests/               test_addin.py (stdlib unittest with a fake adsk), web_optim
 ## Testing
 
 ```bash
-python -m pytest                        # or: python -m unittest discover -s tests -v (WebCopy::test_in_sync_with_calculator needs ../cutcalculator on its sync-optimizer-1.2.0 branch or later)
+python -m pytest                        # or: python -m unittest discover -s tests -v (WebCopy::test_in_sync_with_calculator needs ../cutcalculator)
 node --test tests/web_optimizer.test.js tests/web_ramp.test.js
+python tests/panel_safety_check.py      # stale values, inputs, fingerprints
+python tests/panel_kept_check.py        # kept vs free, real depth, calibration, ramp switch
+python tests/panel_fuzz_check.py        # random steps through the panel and the real Python handlers
 python tests/panel_apply_check.py       # needs Playwright; drives the panel with a fake bridge
 python tools/build_release.py --check
 python tools/sync_web.py --check        # only with ../cutcalculator checked out

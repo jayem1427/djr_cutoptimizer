@@ -205,6 +205,11 @@ def strategy_status(strategy: str) -> tuple[bool, str]:
     return False, f'The “{strategy}” strategy isn’t one the model covers (it covers adaptive, contour, pocket, slot, face and bore).'
 
 
+# Fusion tool types whose cutting edge the side-milling model doesn't describe. Fusion lets some
+# of them into a 2D contour (a chamfer mill or spot drill for chamfering). "tapered mill" is not a tap.
+_NOT_END_MILL = re.compile(r'chamfer|drill|sink|counter ?bore|reamer|\btap\b|thread|boring|probe|laser|waterjet|plasma')
+
+
 _FLUTES_IN_TEXT = re.compile(r'(?<![\w./,])(\d{1,2})\s*-?\s*(?:FLUTES?|FLT|FL)(?![A-Za-z\d])', re.IGNORECASE)
 
 
@@ -247,6 +252,10 @@ def build_payload(strategy: str, op_params: dict, tool_params: dict, op_name: st
     ok, kind_or_reason = strategy_status(strategy)
     label = strategy_label(strategy)
     card = {k: read_text(tool_params, names) for k, names in TOOL_TEXT.items()}
+    tool_type = read_text(tool_params, TOOL_NAMES['type']) or ''
+    if ok and _NOT_END_MILL.search(tool_type.lower()):
+        ok, kind_or_reason = False, (f'This operation’s tool is a {tool_type}. The model only covers end mills '
+                                     'cutting with their side, so its feeds would be wrong for this tool.')
     if not ok:
         return {'ok': False, 'reason': kind_or_reason, 'operation': op_name, 'strategy': strategy,
                 'strategyLabel': label, 'toolNumber': card['number']}
@@ -422,7 +431,54 @@ def found_name(params: dict, names: list, kind: str) -> Optional[str]:
     return None
 
 
+# No machine this is for turns or feeds faster: a bigger number is a mistake, not a cut.
+MAX_RPM = 200000
+MAX_FEED = 100000                   # mm/min
+
+
+def fingerprint(payload: dict, guid: Optional[str]) -> str:
+    """What an operation's feeds were computed from, as a stable text: strategy, tool, the current
+    engagement, ramp and bore geometry. Not the rpm or feeds, stock to leave or material."""
+    def r(v):
+        if isinstance(v, float):
+            return round(v, 4) if math.isfinite(v) else None
+        if isinstance(v, int) and not isinstance(v, bool):
+            return float(v)
+        return v
+
+    def pick(d, keys):
+        return [r((d or {}).get(k)) for k in keys]
+    return json.dumps([payload.get('strategy'), payload.get('kind'), guid,
+                       pick(payload.get('tool'), ('D', 'z', 'cornerR', 'fluteLen', 'stickout', 'helix')),
+                       pick(payload.get('op'), ('ae', 'ap')), bool(payload.get('singleDepth')),
+                       pick(payload.get('ramp'), ('angle', 'dia', 'minDia', 'type')),
+                       pick(payload.get('bore'), ('hole', 'angle', 'useAngle', 'pitch', 'stock', 'finishing',
+                                                  'finishStepover', 'multiPass', 'passes', 'passStepover'))],
+                      separators=(',', ':'))
+
+
+def _limited(value: float, kind: str, label: str) -> float:
+    """A speed or feed rounded down (never above a limit), refused when that leaves nothing or
+    it is absurdly large."""
+    top, unit = (MAX_RPM, 'rpm') if kind == 'rpm' else (MAX_FEED, 'mm/min')
+    v = math.floor(value)
+    if v < 1:
+        raise ValueError(f'The {label} ({value:g} {unit}) rounds down to 0.')
+    if value > top:
+        raise ValueError(f'The {label} ({value:g} {unit}) is over {top} {unit}.')
+    return v
+
+
+def _length(value: float, label: str, digits: int = 4) -> float:
+    v = round(value, digits)
+    if not v > 0:
+        raise ValueError(f'The {label} ({value:g}) rounds to 0.')
+    return v
+
+
 def _num(v) -> Optional[float]:
+    if isinstance(v, bool):
+        return None
     try:
         v = float(v)
     except (TypeError, ValueError):
@@ -459,7 +515,8 @@ def plan_writes(src: dict, item: dict, clearance: float, stock_src: Optional[dic
         raise ValueError('No valid spindle speed and feed to write.')
     if not src.get('n') or not src.get('vf'):
         raise ValueError('Couldn’t find this operation’s spindle speed or cutting feed parameter.')
-    rpm, feed = math.floor(n), math.floor(vf)          # round down: never above a limit
+    rpm = _limited(n, 'rpm', 'spindle speed')          # round down: never above a limit
+    feed = _limited(vf, 'feed', 'cutting feed')
     writes = [(src['n'], f'{rpm} rpm', 'rpm', float(rpm)),
               (src['vf'], f'{feed} mm/min', 'feed', float(feed))]
     for k, label in (('ae', 'stepover'), ('ap', 'stepdown')):
@@ -475,7 +532,7 @@ def plan_writes(src: dict, item: dict, clearance: float, stock_src: Optional[dic
             raise ValueError(f'Optimal load {_fmt(v)} mm plus the load deviation would be over 99 % of the '
                              f'tool diameter, which Fusion refuses. The most this operation allows is '
                              f'{_fmt(ae_max)} mm. Reselect it so the panel picks that up, or tick Keep stepover.')
-        writes.append((src[k], f'{_fmt(v)} mm', 'len', round(v, 4)))
+        writes.append((src[k], f'{_fmt(v)} mm', 'len', _length(v, label)))
 
     ramp_src = ramp_src or {}
     for k, kind, unit in (('rampN', 'rpm', 'rpm'), ('rampVf', 'feed', 'mm/min')):
@@ -484,17 +541,17 @@ def plan_writes(src: dict, item: dict, clearance: float, stock_src: Optional[dic
         v = _num(item[k])
         if not (v and v > 0):
             raise ValueError('Invalid ramp ' + ('spindle speed.' if kind == 'rpm' else 'feed.'))
+        v = _limited(v, kind, 'ramp spindle speed' if kind == 'rpm' else 'ramp feed')
         name = ramp_src.get('n' if k == 'rampN' else 'vf')
         if name:
-            v = math.floor(v)
             writes.append((name, f'{v} {unit}', kind, float(v)))
     if item.get('rampAngle') is not None:
         a = _num(item['rampAngle'])
         if not (a and 0 < a <= MAX_RAMP_ANGLE):
             raise ValueError(f'Invalid ramp angle (must be over 0 and at most {MAX_RAMP_ANGLE:g}°).')
+        a = _length(a, 'ramp angle', 3)
         name = ramp_src.get('angle')
         if name:
-            a = round(a, 3)
             writes.append((name, f'{_fmt(a)} deg', 'deg', a))
     if item.get('rampDia') is not None or item.get('rampMinDia') is not None:
         ramp, ramp_dia_src = ramp or {}, ramp_dia_src or {}
@@ -514,6 +571,9 @@ def plan_writes(src: dict, item: dict, clearance: float, stock_src: Optional[dic
         if (dia is not None and not ramp_dia_src.get('dia')) or (md is not None and not ramp_dia_src.get('minDia')):
             raise ValueError('Couldn’t find this operation’s ramp helix diameter parameters (or Fusion has '
                              'them switched off), so the helix can’t be set. Untick the helix box and apply again.')
+        for v, label in ((dia, 'ramp helix diameter'), (md, 'minimum ramp diameter')):
+            if v is not None:
+                _length(v, label)
         pair = []
         if dia is not None:
             pair.append((ramp_dia_src['dia'], f'{_fmt(dia)} mm', 'len', round(dia, 4)))
@@ -533,7 +593,7 @@ def plan_writes(src: dict, item: dict, clearance: float, stock_src: Optional[dic
         if not name:
             raise ValueError('This bore’s ramp angle can’t be written (Use Ramp Angle is off, or Fusion has it '
                              'switched off). Tick Use Ramp Angle in Fusion and reselect the operation.')
-        a = round(a, 3)
+        a = _length(a, 'bore angle', 3)
         writes.append((name, f'{_fmt(a)} deg', 'deg', a))
 
     if item.get('boreFinish') is not None:
@@ -580,20 +640,23 @@ def preset_writes(values: dict) -> list:
     """What a tool preset gets from an optimized cut: [(name, expression, kind, target)].
 
     values: {n, vf, rampN?, rampVf?, ae?, ap?} (rpm, mm/min, mm). Speed and feeds round down,
-    like Apply. Raises ValueError without a valid spindle speed and feed."""
+    like Apply. Raises ValueError without a valid spindle speed and feed, or when any value that
+    is given isn't one."""
     n, vf = _num(values.get('n')), _num(values.get('vf'))
     if not (n and n > 0 and vf and vf > 0):
         raise ValueError('No valid spindle speed and feed to save.')
     out = []
     for k, kind, unit in (('n', 'rpm', 'rpm'), ('vf', 'feed', 'mm/min'), ('rampN', 'rpm', 'rpm'),
                           ('rampVf', 'feed', 'mm/min'), ('ae', 'len', 'mm'), ('ap', 'len', 'mm')):
-        v = _num(values.get(k))
-        if not (v and v > 0):
+        if values.get(k) is None:
             continue
+        v = _num(values[k])
+        if not (v and v > 0):
+            raise ValueError(f'Invalid value for {PRESET_NAMES[k]}.')
         if kind == 'len':
-            out.append((PRESET_NAMES[k], f'{_fmt(v)} {unit}', kind, round(v, 4)))
+            out.append((PRESET_NAMES[k], f'{_fmt(v)} {unit}', kind, _length(v, PRESET_NAMES[k])))
         else:
-            v = math.floor(v)
+            v = _limited(v, kind, PRESET_NAMES[k])
             out.append((PRESET_NAMES[k], f'{v} {unit}', kind, float(v)))
     return out
 

@@ -10,6 +10,7 @@ Actions to the page:   selectionChanged (same shape as readOps), fusionStatus.
 """
 from __future__ import annotations
 
+import itertools
 import json
 import os
 
@@ -30,6 +31,15 @@ _SETUP = 'adsk::cam::Setup'
 _FOLDER = 'adsk::cam::CAMFolder'
 _PATTERN = 'adsk::cam::CAMPattern'
 MAX_OPS = 60
+
+OTHER_DOCUMENT = 'These results were computed in another document. Select the operation again.'
+CHANGED = 'The tool or the cut changed in Fusion since these feeds were computed. Select the operation again.'
+NOT_REGENERATED = 'The values were written, but the toolpaths couldn’t be regenerated: generate them by hand.'
+SUPPRESSED = ('The values were written, but suppressed operations aren’t regenerated: unsuppress them and '
+              'generate their toolpaths by hand.')
+
+_unsaved: list = []                      # [(document, number)] of never-saved documents seen
+_unsaved_number = itertools.count(1)
 
 
 def palette_url(path: str) -> str:
@@ -68,13 +78,47 @@ def _op_id(op) -> str:
     return '␟'.join((_safe(lambda: op.parentSetup.name, '') or '', _safe(lambda: op.name, '') or '', _op_uid(op)))
 
 
+def _same_object(a, b) -> bool:
+    """Whether two API wrappers are the same live object. A closed one matches nothing."""
+    if a is None or b is None or _safe(lambda: a.isValid, True) is False:
+        return False
+    return a is b or _safe(lambda: bool(a == b), False)
+
+
 def _doc_key(doc) -> str:
-    """Identifies a document for Revert: its cloud file id (the same across saved versions),
-    or its name while it has never been saved."""
+    """Identifies a document: its cloud file id (the same across saved versions), or while it
+    has never been saved its name and a number of its own ("Untitled" isn't unique)."""
     fid = _safe(lambda: doc.dataFile.id)
     if isinstance(fid, str) and fid:
         return 'file:' + fid
-    return 'name:' + str(_safe(lambda: doc.name, '') or '')
+    number = next((n for d, n in _unsaved if _same_object(d, doc)), None)
+    if number is None:
+        number = next(_unsaved_number)
+        _unsaved.append((doc, number))
+    return f'name:{_safe(lambda: doc.name, "") or ""}#{number}'
+
+
+def _same_doc(key, doc) -> bool:
+    """Whether `doc` is the document `key` was made for. An unsaved document's key is matched by
+    the object itself, so it still counts after being renamed or saved."""
+    if doc is None or not isinstance(key, str) or not key:
+        return False
+    if key.startswith('name:'):
+        number = key.rsplit('#', 1)[-1]
+        return any(str(n) == number and _same_object(d, doc) for d, n in _unsaved)
+    return _doc_key(doc) == key
+
+
+def _active_document():
+    return _safe(lambda: adsk.core.Application.get().activeDocument)
+
+
+def _json(obj) -> str:
+    """JSON for the page, which can't parse NaN or Infinity."""
+    try:
+        return json.dumps(obj, allow_nan=False)
+    except ValueError:
+        return json.dumps(profiles.finite(obj), allow_nan=False)
 
 
 def _bool_text(v) -> str:
@@ -94,9 +138,11 @@ class OptimizerCommand:
     _local_handlers = []
     _palette_handlers = []
     _selection_handler = None
-    _setups: dict = {}            # setup name -> setup, from the last read (for setMaterial)
-    _ops: dict = {}               # op id -> operation, from the last read (for apply)
-    _last_apply: list = []        # [{id, name, op, snap}] from the last apply (for revert)
+    _setups: dict = {}            # setup name -> setups of that name in the last read (for setMaterial)
+    _ops: dict = {}               # op id -> (operation, document key), for apply
+    _fps: dict = {}               # op id -> fingerprint, from the last read
+    _read_doc = None              # document key of the last read
+    _last_apply: list = []        # [{id, name, op, snap}]: what Revert still has to put back
     _last_apply_doc = None        # (_doc_key, document name) the last apply was made in
 
     # ------------------------------------------------------------------ setup
@@ -138,6 +184,8 @@ class OptimizerCommand:
             palette.deleteMe()
         cls._palette_handlers = []
         cls._setups, cls._ops, cls._last_apply, cls._last_apply_doc = {}, {}, [], None
+        cls._fps, cls._read_doc = {}, None
+        _unsaved.clear()
 
     @staticmethod
     def _panel(ui):
@@ -184,7 +232,20 @@ class OptimizerCommand:
         # An empty selection (e.g. clicking into the panel) keeps what's shown.
         if not result.get('ok') and result.get('empty'):
             return
-        _safe(lambda: palette.sendInfoToHTML('selectionChanged', json.dumps(result)))
+        cls._send(palette, 'selectionChanged', cls._with_notice(result))
+
+    @staticmethod
+    def _send(palette, action, data):
+        _safe(lambda: palette.sendInfoToHTML(action, _json(data)))
+
+    @staticmethod
+    def _with_notice(result):
+        """Add anything to be said about the limits file to a read result the panel will show."""
+        notice = profiles.take_notice()
+        if notice:
+            key = 'note' if result.get('ok') else 'reason'
+            result[key] = ' '.join(t for t in (notice, result.get(key)) if t)
+        return result
 
     # ------------------------------------------------------------------ bridge
     @classmethod
@@ -194,30 +255,42 @@ class OptimizerCommand:
             data = json.loads(args.data) if args.data else {}
         except ValueError:
             data = {}
+        if not isinstance(data, dict):
+            data = {}
         if action in ('ready', 'readOps'):
-            args.returnData = json.dumps(cls.read_ops())
+            out = cls._with_notice(cls.read_ops())
         elif action == 'getLimits':
-            args.returnData = json.dumps(profiles.load())
+            out = profiles.load()
         elif action == 'saveLimits':
-            try:
-                profiles.save(data.get('items', {}))
-                args.returnData = json.dumps({'ok': True})
-            except Exception as e:
-                args.returnData = json.dumps({'ok': False, 'reason': str(e)})
+            out = cls.save_limits(data.get('items'))
         elif action == 'setMaterial':
-            args.returnData = json.dumps(cls.set_material(data.get('material'), data.get('setups')))
+            out = cls.set_material(data.get('material'), data.get('setups'), data.get('doc'))
         elif action == 'apply':
-            args.returnData = json.dumps(cls.apply(data.get('items'), data.get('clearance')))
+            out = cls.apply(data.get('items'), data.get('clearance'))
         elif action == 'revert':
-            args.returnData = json.dumps(cls.revert())
+            out = cls.revert()
         elif action == 'savePreset':
-            args.returnData = json.dumps(cls.save_preset(data))
+            out = cls.save_preset(data)
         else:
-            args.returnData = json.dumps({'ok': False, 'reason': f'unknown action {action}'})
+            out = {'ok': False, 'reason': f'unknown action {action}'}
+        args.returnData = _json(out)
+
+    @classmethod
+    def save_limits(cls, items) -> dict:
+        try:
+            profiles.save(items)
+            return {'ok': True}
+        except Exception as e:
+            Utils.handleError('saveLimits')
+            # Pushed as well: the page doesn't look at this answer.
+            palette = _safe(lambda: adsk.core.Application.get().userInterface.palettes.itemById(config.PALETTE_ID))
+            if palette is not None:
+                cls._send(palette, 'fusionStatus', {'message': f'Couldn’t save limits: {e}'})
+            return {'ok': False, 'reason': f'Couldn’t save limits: {e}'}
 
     @classmethod
     def _push_selection(cls, palette):
-        _safe(lambda: palette.sendInfoToHTML('selectionChanged', json.dumps(cls.read_ops())))
+        cls._send(palette, 'selectionChanged', cls._with_notice(cls.read_ops()))
 
     # ---------------------------------------------------------------- reading
     @classmethod
@@ -263,28 +336,47 @@ class OptimizerCommand:
         setup = _safe(lambda: op.parentSetup)
         setup_name = _safe(lambda: setup.name, '') or ''
         if setup is not None:
-            cls._setups[setup_name] = setup
+            # Names needn't be unique: keep every setup that was read under this one.
+            same = cls._setups.setdefault(setup_name, [])
+            if not any(_same_object(s, setup) for s in same):
+                same.append(setup)
         op_id = _op_id(op)
         tool = _safe(lambda: op.tool)
+        doc = _doc_key(_active_document())
         if tool is None:
             return {'ok': False, 'operation': name, 'setup': setup_name, 'strategy': strategy, 'id': op_id,
-                    'strategyLabel': cam_mapping.strategy_label(strategy), 'reason': 'No tool.'}
+                    'strategyLabel': cam_mapping.strategy_label(strategy), 'reason': 'No tool.',
+                    'doc': doc, 'fp': ''}
         material = None
         if setup is not None:
             attr = _safe(lambda: setup.attributes.itemByName(config.ATTR_GROUP, config.ATTR_MATERIAL))
             material = _safe(lambda: attr.value) if attr else None
+        tool_json = _safe(lambda: tool.toJson())
         payload = cam_mapping.build_payload(
             strategy,
             cam_mapping.params_to_dict(op.parameters),
             cam_mapping.params_to_dict(tool.parameters),
             op_name=name, material=material,
-            tool_json=_safe(lambda: tool.toJson()))
+            tool_json=tool_json)
+        payload['doc'] = doc
+        payload['fp'] = cam_mapping.fingerprint(payload, cam_mapping.tool_guid(tool_json))
         payload['setup'] = setup_name
         payload['preset'] = _safe(lambda: op.toolPreset.name) or None
         payload['id'] = op_id
         if not op_id.endswith('@?'):
-            cls._ops[op_id] = op
+            cls._ops[op_id] = (op, doc)
         return payload
+
+    @classmethod
+    def _read_listed(cls, op) -> dict:
+        """_read_op for the list: one unreadable operation doesn't lose the others."""
+        try:
+            return cls._read_op(op)
+        except Exception as e:
+            Utils.handleError('read_op')
+            return {'ok': False, 'operation': _safe(lambda: op.name, '?'), 'id': _op_id(op),
+                    'setup': _safe(lambda: op.parentSetup.name, '') or '', 'doc': cls._read_doc, 'fp': '',
+                    'reason': f'Couldn’t read this operation ({e}).'}
 
     @classmethod
     def read_ops(cls) -> dict:
@@ -297,9 +389,11 @@ class OptimizerCommand:
             if not ops:
                 return {'ok': False, 'empty': True, 'ops': [],
                         'reason': 'Select an operation in the CAM browser. Select several, or a whole setup, to optimize them together.'}
-            cls._setups, cls._ops = {}, {}
-            out = [cls._read_op(op) for op in ops[:MAX_OPS]]
-            result = {'ok': True, 'ops': out}
+            cls._setups, cls._ops, cls._fps = {}, {}, {}
+            cls._read_doc = _doc_key(_active_document())
+            out = [cls._read_listed(op) for op in ops[:MAX_OPS]]
+            cls._fps = {p['id']: p['fp'] for p in out if p.get('fp') and not p['id'].endswith('@?')}
+            result = {'ok': True, 'ops': out, 'doc': cls._read_doc}
             if len(ops) > MAX_OPS:
                 result['note'] = f'Showing the first {MAX_OPS} of {len(ops)} operations.'
             return result
@@ -320,11 +414,17 @@ class OptimizerCommand:
         return {'ok': False, 'reason': f'“{first.get("operation")}”: {first.get("reason")}'}
 
     @classmethod
-    def set_material(cls, material, setups=None) -> dict:
+    def set_material(cls, material, setups=None, doc=None) -> dict:
         names = setups if isinstance(setups, list) and setups else list(cls._setups)
-        targets = [cls._setups[n] for n in names if n in cls._setups]
-        if not targets or not isinstance(material, str) or not material:
+        if not names or not isinstance(material, str) or not material:
             return {'ok': False, 'reason': 'No setup to store the material on. Select an operation first.'}
+        # The remembered setups must be those of the open document, as must the panel's.
+        active = _active_document()
+        if not _same_doc(cls._read_doc, active) or (doc and not _same_doc(doc, active)):
+            return {'ok': False, 'reason': OTHER_DOCUMENT}
+        if any(n not in cls._setups for n in names):
+            return {'ok': False, 'reason': 'No setup to store the material on. Select the operations again.'}
+        targets = [s for n in dict.fromkeys(names) for s in cls._setups[n]]
         try:
             for s in targets:
                 s.attributes.add(config.ATTR_GROUP, config.ATTR_MATERIAL, material)
@@ -341,8 +441,9 @@ class OptimizerCommand:
         operations answer to (or that can't tell them apart) finds nothing."""
         if not op_id or op_id.endswith('@?'):
             return None
-        op = cls._ops.get(op_id)
-        if op is not None and _safe(lambda: op.isValid, True):
+        op, doc = cls._ops.get(op_id, (None, None))
+        # Only in the document it was read from: never write to one in the background.
+        if op is not None and _same_doc(doc, _active_document()) and _safe(lambda: op.isValid, True):
             return op
         all_ops = _safe(lambda: cam.allOperations)
         hits = []
@@ -397,7 +498,9 @@ class OptimizerCommand:
             return f'parameter {name} not found'
         if _safe(lambda: p.isEditable, True) is False:
             return f'{name} isn’t editable (is it locked or driven by another setting?)'
-        old_expr, old_value = _safe(lambda: p.expression, ''), _safe(lambda: p.value.value)
+        old_expr, old_value = _safe(lambda: p.expression), _safe(lambda: p.value.value)
+        if old_expr is None or (kind == 'bool' and old_value is None):
+            return f'couldn’t read what {name} holds now, so it wasn’t written'
         snap.append((name, kind, old_expr, old_value))
         try:
             if kind == 'bool':
@@ -412,92 +515,147 @@ class OptimizerCommand:
         return None
 
     @classmethod
-    def _generate(cls, cam, op_list) -> bool:
+    def _generate(cls, cam, op_list) -> tuple:
+        """Regenerate the changed operations. Returns (generating, warning)."""
+        live = [op for op in op_list if _safe(lambda: op.isSuppressed, False) is not True]
+        skipped = len(live) < len(op_list)
+        if not live:
+            return False, SUPPRESSED if skipped else ''
         try:
             coll = adsk.core.ObjectCollection.create()
-            for op in op_list:
+            for op in live:
                 coll.add(op)
             cam.generateToolpath(coll)
-            return True
         except Exception:
             Utils.handleError('generateToolpath')
+            return False, NOT_REGENERATED
+        return True, SUPPRESSED if skipped else ''
+
+    @classmethod
+    def _apply_one(cls, cam, it, clearance, res, snap) -> tuple:
+        """One operation of an apply. Fills `res`, and `snap` as it writes. Returns
+        (operation, name, changed): changed is False when nothing was written or all was put back."""
+        op_id = res['id']
+        op = cls._find_op(cam, op_id)
+        if op is None:
+            res['reason'] = 'Operation not found. Was it renamed or deleted? Reselect it.'
+            return None, '', False
+        expected = it.get('fp') or cls._fps.get(op_id)
+        payload = cls._read_op(op)              # fresh read: where each value lives now
+        name = payload.get('operation', '')
+        if not payload.get('ok'):
+            res['reason'] = payload.get('reason', 'Couldn’t read the operation.')
+            return op, name, False
+        if payload['fp'] != expected:
+            res['reason'] = CHANGED
+            return op, name, False
+        try:
+            plan = cam_mapping.plan_writes(payload['src'], it, clearance, payload.get('stockSrc'),
+                                           payload['op'].get('aeMax'), payload.get('rampSrc'),
+                                           tool_d=payload['tool'].get('D'), ramp=payload.get('ramp'),
+                                           ramp_dia_src=payload.get('rampDiaSrc'),
+                                           bore=payload.get('bore'))
+        except ValueError as e:
+            res['reason'] = str(e)
+            return op, name, False
+        err = None
+        for p_name, expr, kind, target in plan:
+            err = cls._write_one(op, p_name, expr, kind, target, snap)
+            if err:
+                break
+        if err:
+            return op, name, cls._put_back(op, snap, res, err[:1].upper() + err[1:])
+        written = []
+        for (p_name, expr, kind, _), (_, _, old_expr, old_value) in zip(plan, snap):
+            p = _safe(lambda: op.parameters.itemByName(p_name))
+            if kind == 'bool':
+                old, new = _bool_text(old_value), _bool_text(_safe(lambda: p.value.value))
+            else:
+                old, new = old_expr, _safe(lambda: p.expression, expr)
+            row = {'name': p_name, 'old': old, 'new': new}
+            if kind != 'bool':
+                # The old value in the panel's units, for an old expression in other units.
+                row['oldValue'] = cam_mapping.read_value({'x': (old_expr, old_value)}, ['x'], kind)
+                row['unit'] = cam_mapping.DISPLAY_UNIT.get(kind, '')
+            written.append(row)
+        res.update(ok=True, written=written)
+        return op, name, True
+
+    @classmethod
+    def _put_back(cls, op, snap, res, why) -> bool:
+        """Restore a failed operation and say what happened. Returns True when it is still
+        changed; `snap` then holds only what is left to restore."""
+        if not snap:
+            res['reason'] = why + '. Nothing was written.'
             return False
+        try:
+            rows, stuck = cls._restore(op, snap)
+        except Exception as e:
+            rows, stuck = [], [f'restoring it failed ({e})']
+        back = {r['name'] for r in rows}
+        snap[:] = [s for s in snap if s[0] not in back] if stuck else []
+        res['reason'] = why + ('. Put back as it was.' if not stuck else
+                               '. It could NOT all be put back: ' + '; '.join(stuck) + '. Check this operation in Fusion.')
+        return bool(stuck)
 
     @classmethod
     def apply(cls, items, clearance) -> dict:
         """Write the panel's feeds and speeds (and finishing stock) to operations, then
-        regenerate them. Each op is all-or-nothing: on any failure it is put back.
+        regenerate them. Each op is all-or-nothing: on any failure it is put back, and the
+        others carry on. Nothing is written unless the panel's results belong to the open
+        document, and an op only when its tool and cut are still what they were computed for.
 
         Each result carries `written`: [{name, old, new}], the expression each parameter held
         before the write and the one it holds now."""
+        results, changed, undo = [], [], []
+
+        def refuse(reason, **extra):
+            return dict(ok=False, reason=reason, results=results, applied=0, failed=0, generating=False,
+                        canRevert=bool(cls._last_apply), **extra)
         try:
             cam, reason = cls._cam()
             if cam is None:
-                return {'ok': False, 'reason': reason, 'results': []}
-            if not isinstance(items, list) or not items:
-                return {'ok': False, 'reason': 'Nothing to apply.', 'results': []}
-            results, changed, undo = [], [], []
+                return refuse(reason)
+            items = [it for it in items if isinstance(it, dict)] if isinstance(items, list) else []
+            if not items:
+                return refuse('Nothing to apply.')
+            doc = _active_document()
+            if not all(_same_doc(it.get('doc') or cls._read_doc, doc) for it in items):
+                return refuse(OTHER_DOCUMENT, wrongDocument=True)
+            key, doc_name = _doc_key(doc), _safe(lambda: doc.name, '') or ''
             for it in items:
-                if not isinstance(it, dict):
-                    continue
                 op_id = str(it.get('id', ''))
                 res = {'id': op_id, 'ok': False}
                 results.append(res)
-                op = cls._find_op(cam, op_id)
-                if op is None:
-                    res['reason'] = 'Operation not found. Was it renamed or deleted? Reselect it.'
-                    continue
-                payload = cls._read_op(op)              # fresh read: where each value lives now
-                if not payload.get('ok'):
-                    res['reason'] = payload.get('reason', 'Couldn’t read the operation.')
-                    continue
+                op, name, snap, left = None, '', [], False
                 try:
-                    plan = cam_mapping.plan_writes(payload['src'], it, clearance, payload.get('stockSrc'),
-                                                   payload['op'].get('aeMax'), payload.get('rampSrc'),
-                                                   tool_d=payload['tool'].get('D'), ramp=payload.get('ramp'),
-                                                   ramp_dia_src=payload.get('rampDiaSrc'),
-                                                   bore=payload.get('bore'))
-                except ValueError as e:
-                    res['reason'] = str(e)
-                    continue
-                snap, err = [], None
-                for name, expr, kind, target in plan:
-                    err = cls._write_one(op, name, expr, kind, target, snap)
-                    if err:
-                        break
-                if err:
-                    _, stuck = cls._restore(op, snap)
-                    res['reason'] = err[:1].upper() + err[1:] + (
-                        '. Put back as it was.' if not stuck else
-                        '. It could NOT all be put back: ' + '; '.join(stuck) + '. Check this operation in Fusion.')
-                    continue
-                written = []
-                for (name, expr, kind, _), (_, _, old_expr, old_value) in zip(plan, snap):
-                    p = _safe(lambda: op.parameters.itemByName(name))
-                    if kind == 'bool':
-                        old, new = _bool_text(old_value), _bool_text(_safe(lambda: p.value.value))
-                    else:
-                        old, new = old_expr, _safe(lambda: p.expression, expr)
-                    row = {'name': name, 'old': old, 'new': new}
-                    if kind != 'bool':
-                        # The old value in the panel's units, for an old expression in other units.
-                        row['oldValue'] = cam_mapping.read_value({'x': (old_expr, old_value)}, ['x'], kind)
-                        row['unit'] = cam_mapping.DISPLAY_UNIT.get(kind, '')
-                    written.append(row)
-                res.update(ok=True, written=written)
-                undo.append({'id': op_id, 'name': payload.get('operation', ''), 'op': op, 'snap': snap})
-                changed.append(op)
-            if undo:
-                doc = _safe(lambda: adsk.core.Application.get().activeDocument)
-                cls._last_apply, cls._last_apply_doc = undo, (_doc_key(doc), _safe(lambda: doc.name, '') or '')
-            generating = cls._generate(cam, changed) if changed else False
+                    op, name, left = cls._apply_one(cam, it, clearance, res, snap)
+                except Exception as e:
+                    Utils.handleError('apply')
+                    res['ok'] = False
+                    res.pop('written', None)
+                    op = op or _safe(lambda: cls._find_op(cam, op_id))
+                    name = _safe(lambda: op.name, '')
+                    left = cls._put_back(op, snap, res, f'Apply failed on this operation ({e})')
+                if left:
+                    # Recorded at once, so whatever happens next it can still be reverted.
+                    undo.append({'id': op_id, 'name': name, 'op': op, 'snap': snap})
+                    cls._last_apply, cls._last_apply_doc = undo, (key, doc_name)
+                    if res['ok']:
+                        changed.append(op)
+            generating, warning = cls._generate(cam, changed) if changed else (False, '')
             n_ok = len(changed)
-            return {'ok': n_ok > 0, 'results': results, 'applied': n_ok, 'failed': len(results) - n_ok,
-                    'generating': generating, 'canRevert': bool(cls._last_apply),
-                    'reason': '' if n_ok else 'No operation was changed.'}
+            out = {'ok': n_ok > 0, 'results': results, 'applied': n_ok, 'failed': len(results) - n_ok,
+                   'generating': generating, 'canRevert': bool(cls._last_apply),
+                   'reason': '' if n_ok else 'No operation was changed.'}
+            if warning:
+                out['warning'] = warning
+                if not generating:
+                    out['reason'] = warning
+            return out
         except Exception:
             Utils.handleError('apply')
-            return {'ok': False, 'reason': 'Apply failed. See the Text Command window for details.', 'results': []}
+            return refuse('Apply failed. See the Text Command window for details, and check the operations in Fusion.')
 
     # ---------------------------------------------------------------- presets
     @staticmethod
@@ -560,9 +718,11 @@ class OptimizerCommand:
                 urls.append(libs.childAssetURLs(url)[i])
             for i in range(_safe(lambda: len(libs.childFolderURLs(url)), 0) or 0):
                 stack.append(libs.childFolderURLs(url)[i])
-        saved = []
+        saved, unread = [], 0
         for url in urls:
             lib = _safe(lambda: libs.toolLibraryAtURL(url))
+            if lib is None:
+                unread += 1
             tool = cls._library_tool(lib, guid) if lib is not None else None
             if tool is None:
                 continue
@@ -576,9 +736,10 @@ class OptimizerCommand:
                 saved.append(_safe(lambda: url.leafName, 'library') or 'library')
             except Exception as e:
                 return f'couldn’t write to {_safe(lambda: url.leafName, "the library")} ({e})'
+        missed = f' ({unread} tool libraries couldn’t be opened)' if unread else ''
         if not saved:
-            return 'this tool isn’t in any of your local or cloud tool libraries'
-        return 'saved to ' + ', '.join(saved)
+            return 'this tool isn’t in any of your local or cloud tool libraries' + missed
+        return 'saved to ' + ', '.join(saved) + missed
 
     @classmethod
     def save_preset(cls, item) -> dict:
@@ -600,24 +761,41 @@ class OptimizerCommand:
                 writes = cam_mapping.preset_writes(item.get('values') or {})
             except ValueError as e:
                 return {'ok': False, 'reason': str(e)}
-            op = cls._find_op(cam, str(item.get('id', '')))
+            op_id = str(item.get('id', ''))
+            if not _same_doc(item.get('doc') or cls._read_doc, _active_document()):
+                return {'ok': False, 'reason': OTHER_DOCUMENT, 'wrongDocument': True}
+            op = cls._find_op(cam, op_id)
             if op is None:
                 return {'ok': False, 'reason': 'Operation not found. Reselect it.'}
             op_tool = _safe(lambda: op.tool)
             if op_tool is None or _safe(lambda: op_tool.presets) is None:
                 return {'ok': False, 'reason': 'This Fusion version can’t add tool presets from an add-in.'}
+            expected = item.get('fp') or cls._fps.get(op_id)
+            payload = cls._read_op(op)
+            if not payload.get('ok'):
+                return {'ok': False, 'reason': payload.get('reason', 'Couldn’t read the operation.')}
+            if payload['fp'] != expected:
+                return {'ok': False, 'reason': CHANGED}
+            z = cam_mapping._num(item.get('z'))
+            if payload['tool'].get('z') is None and not (z and z >= 1):
+                return {'ok': False, 'reason': 'This tool has no flute count. Enter it on the card, then save again.'}
             guid = cam_mapping.tool_guid(_safe(lambda: op_tool.toJson()))
             doc_lib = _safe(lambda: cam.documentToolLibrary)
-            tool = (cls._library_tool(doc_lib, guid) if doc_lib is not None and guid else None) or op_tool
+            tool = cls._library_tool(doc_lib, guid) if doc_lib is not None and guid else None
+            if tool is None:
+                # op.tool is a copy: a preset added to it is never stored in the document.
+                return {'ok': False, 'reason': 'The preset wasn’t saved: this tool wasn’t found in the document’s '
+                                               'tool library, so there is nowhere to keep it.'}
             preset, created = cls._preset_on(tool, name)
             problems = cls._set_preset_values(preset, writes)
             if problems:
                 return {'ok': False, 'reason': 'The preset wasn’t saved: ' + '; '.join(problems)}
-            if doc_lib is not None and tool is not op_tool:
-                try:
-                    doc_lib.update(tool)
-                except TypeError:
-                    doc_lib.update(tool, False)
+            try:
+                updated = doc_lib.update(tool)
+            except TypeError:
+                updated = doc_lib.update(tool, False)
+            if updated is False:
+                return {'ok': False, 'reason': 'The preset wasn’t saved: Fusion didn’t update the document’s tool library.'}
             out = {'ok': True, 'name': name, 'created': created, 'saved': [f'{k} = {e}' for k, e, _, _ in writes]}
             if item.get('assign'):
                 fresh = _safe(lambda: op.tool)
@@ -640,41 +818,58 @@ class OptimizerCommand:
     @classmethod
     def revert(cls) -> dict:
         """Undo the last apply: every parameter it wrote goes back to its old expression, and
-        is read back. Refused in any document but the one the apply was made in.
+        is read back. Refused in any document but the one the apply was made in. What didn't go
+        back is kept, so Revert can be tried again.
 
-        Returns {ok, reverted, failed, results: [{id, operation, ok, written, problems}], reason};
-        ok only when every parameter of every operation reads back as it was."""
+        Returns {ok, reverted, failed, results: [{id, operation, ok, written, problems}], reason,
+        canRevert}; ok only when every parameter of every operation reads back as it was."""
         try:
             if not cls._last_apply:
-                return {'ok': False, 'reason': 'Nothing to revert.', 'results': []}
-            doc = _safe(lambda: adsk.core.Application.get().activeDocument)
+                return {'ok': False, 'reason': 'Nothing to revert.', 'results': [], 'canRevert': False}
             key, doc_name = cls._last_apply_doc or (None, '')
-            if key is not None and (doc is None or _doc_key(doc) != key):
+            if not _same_doc(key, _active_document()):
                 return {'ok': False, 'results': [], 'wrongDocument': True, 'canRevert': True,
                         'reason': f'The last Apply was made in “{doc_name or "another document"}”, not in the document '
                                   'that is open now, so nothing was reverted. Switch back to that document and click Revert.'}
             cam, reason = cls._cam()
             if cam is None:
                 return {'ok': False, 'reason': reason, 'results': [], 'canRevert': True}
-            results, done = [], []
+            results, done, keep = [], [], []
             for entry in cls._last_apply:
                 res = {'id': entry['id'], 'operation': entry.get('name', ''), 'ok': False, 'written': [], 'problems': []}
                 results.append(res)
-                op = entry['op'] if _safe(lambda: entry['op'].isValid, True) else cls._find_op(cam, entry['id'])
-                if op is None:
-                    res['problems'].append('the operation is gone (deleted or renamed), so nothing was put back')
-                    continue
-                res['written'], res['problems'] = cls._restore(op, entry['snap'])
+                try:
+                    op = entry['op'] if _safe(lambda: entry['op'].isValid, True) else cls._find_op(cam, entry['id'])
+                    if op is None:
+                        res['problems'].append('the operation is gone (deleted or renamed), so nothing was put back')
+                    else:
+                        res['written'], res['problems'] = cls._restore(op, entry['snap'])
+                        if res['written']:
+                            done.append(op)
+                except Exception as e:
+                    Utils.handleError('revert')
+                    op = entry['op']
+                    res['problems'].append(f'putting it back failed ({e})')
                 res['ok'] = not res['problems']
-                if res['written']:
-                    done.append(op)
-            cls._last_apply, cls._last_apply_doc = [], None
-            generating = cls._generate(cam, done) if done else False
+                if not res['ok']:
+                    back = {w['name'] for w in res['written']}
+                    keep.append(dict(entry, snap=[s for s in entry['snap'] if s[0] not in back]))
+            cls._last_apply = keep
+            if not keep:
+                cls._last_apply_doc = None
+            generating, warning = cls._generate(cam, done) if done else (False, '')
             clean = sum(1 for r in results if r['ok'])
             failed = len(results) - clean
-            return {'ok': failed == 0, 'reverted': clean, 'failed': failed, 'results': results, 'generating': generating,
-                    'reason': '' if failed == 0 else
-                    f'{failed} of {len(results)} operations did not go back completely. Check them in Fusion.'}
+            reason = '' if failed == 0 else \
+                f'{failed} of {len(results)} operations did not go back completely. Check them in Fusion.'
+            out = {'ok': failed == 0, 'reverted': clean, 'failed': failed, 'results': results,
+                   'generating': generating, 'canRevert': bool(keep)}
+            if warning:
+                out['warning'] = warning
+                if not generating:
+                    reason = ' '.join(t for t in (reason, warning) if t)
+            out['reason'] = reason
+            return out
         except Exception:
             Utils.handleError('revert')
             return {'ok': False, 'results': [], 'canRevert': bool(cls._last_apply),

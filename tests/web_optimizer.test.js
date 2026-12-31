@@ -178,7 +178,7 @@ test("rough floors: stepover ≥ 5% of D and chip ≥ 40% of max chip; depth giv
   assert.equal(deep.ok, false);
   assert.equal(deep.floor, "roughChip");
   assert.match(deep.reason, /^No feasible cut: at a stepdown of 25\.4 mm the cutting force limit/);
-  assert.match(deep.reason, /stepdown of \d+\.\d+ mm or less works/);
+  assert.match(deep.reason, /stepdown of \d+\.\d+ mm works/);
   // both floors can be switched off, which gives the old answer back
   const off = C.optimize(TOOL38, L38, { ...opts, rough: true, roughAeFrac: 0, roughHexFrac: 0 });
   near(off.best.Q, old.best.Q, 1e-9, "floors off");
@@ -217,4 +217,101 @@ test("runout: max chip holds at fz + TIR, min chip at fz − TIR", () => {
   const b = C.optimize(TOOL38, Lr, slot).best;
   assert.deepEqual(C.checkLimits(b, Lr, 24000), []);
   assert.deepEqual(C.checkLimits(b, { ...Lr, tir: 0.01 }, 24000).map(x => x.limit), ["hexMax"]);
+});
+
+/* ---------- guards: bad inputs, hints, fine re-check ---------- */
+
+const BASE = { nmax: 24000, Fmax: 30, slopeMax: 2.5, hexMax: 0.05, Pmax: 1.5, Tmax: 0.6, eta: 0.8 };
+const refused = (r, re) => {
+  assert.equal(r.ok, false, "expected a refusal");
+  assert.match(r.reason, re);
+};
+
+test("helix outside 0..80 or not finite is refused, not hung or force-free", () => {
+  for (const helix of [90, 81, 455, -5, NaN, Infinity, -Infinity, undefined]) {
+    refused(C.optimize({ ...TOOL38, helix }, BASE), /[Hh]elix/);
+  }
+  assert.ok(C.optimize({ ...TOOL38, helix: 80 }, BASE).ok);
+});
+
+test("forceCurve reads a helix it can't model as a straight flute (the worst case), never 0 N or a hang", () => {
+  const straight = C.forceCurve(6, 3, 0, 1, 10, 0.05, 700, 0.5);
+  for (const helix of [90, 95, 455, NaN, Infinity, -30]) {
+    assert.deepEqual(C.forceCurve(6, 3, helix, 1, 10, 0.05, 700, 0.5), straight, `helix ${helix}`);
+  }
+  assert.equal(C.flutePitch(6, 3, 455), Infinity);
+  const d = C.describe(C.normTool({ ...TOOL38, helix: 455 }), 24000, 1, 10, 0.05, 0.5);
+  assert.ok(d.peak > 0 && d.robustSlope > 0, `peak ${d.peak} slope ${d.robustSlope}`);
+});
+
+test("forceCurve and describe throw on impossible geometry, and give NaN (not 0 N) where they can't work a value out", () => {
+  const ok = [6, 3, 45, 1, 10, 0.05, 700, 0.5];
+  for (const [i, v] of [[0, 0], [0, NaN], [1, 0], [1, 2.5], [1, 1e9], [3, 0], [4, -1], [4, Infinity], [5, NaN], [7, 0]]) {
+    const a = ok.slice(); a[i] = v;
+    assert.throws(() => C.forceCurve(...a), /forceCurve/, `argument ${i} = ${v}`);
+  }
+  assert.throws(() => C.describe(C.normTool({ ...TOOL38, D: -1 }), 24000, 1, 10, 0.05, 0.5), /forceCurve/);
+  for (const [i, v] of [[6, NaN], [6, 0], [4, 1e9]]) {
+    const a = ok.slice(); a[i] = v;
+    const s = C.forceStats(C.forceCurve(...a), 0.5);
+    for (const k of ["peak", "mean", "maxSlope"]) assert.ok(Number.isNaN(s[k]), `${k} ${s[k]} for argument ${i} = ${v}`);
+  }
+});
+
+test("nonsensical tool values are refused", () => {
+  for (const [key, vals] of Object.entries({
+    D: [0, -6, NaN, Infinity], z: [0, -1, 2.5, NaN, undefined, 1e9], kc1: [0, -1, NaN, Infinity],
+    mc: [-0.1, 1, 1.5, NaN], rake: [100, NaN, Infinity], kappa: [0, -45, 135, NaN]
+  })) {
+    for (const v of vals) assert.equal(C.optimize({ ...TOOL38, [key]: v }, BASE).ok, false, `${key} = ${v}`);
+  }
+});
+
+test("NaN and negative limits are refused; an undefined limit still means none", () => {
+  for (const k of ["nmax", "vfmax", "Fmax", "slopeMax", "Pmax", "Tmax", "hexMax", "hmMin", "vcMin", "vcMax", "tir"]) {
+    for (const v of [NaN, -1, -Infinity, "30"]) {
+      refused(C.optimize(TOOL38, { ...BASE, [k]: v }), new RegExp(`\\b${k}\\b`));
+    }
+    if (k !== "nmax") assert.ok(C.optimize(TOOL38, { ...BASE, [k]: undefined }).ok, `${k} undefined`);
+  }
+  for (const eta of [0, -0.5, 1.01, 80, NaN, Infinity]) refused(C.optimize(TOOL38, { ...BASE, eta }), /efficiency/);
+  for (const eta of [undefined, 1, 0.5]) assert.ok(C.optimize(TOOL38, { ...BASE, eta }).ok, `eta ${eta}`);
+  // checkLimits must not let an impossible efficiency hide the power
+  assert.deepEqual(C.checkLimits({ Pc: 2 }, { Pmax: 1, eta: 80 }, 1000).map(x => x.limit), ["power"]);
+});
+
+test("nonsensical locks and depths are refused, not silently dropped", () => {
+  for (const k of ["aeLock", "apLock", "aeMin", "aeMax", "apMin", "apMax"]) {
+    for (const v of [NaN, -1, 0]) refused(C.optimize(TOOL38, BASE, { [k]: v }), new RegExp(`\\b${k}\\b`));
+  }
+  refused(C.optimize(TOOL38, BASE, { apLock: 1e9 }), /depth/i);
+});
+
+test("the stepdown a refusal names really works", () => {
+  const cases = [
+    [{ D: 8, z: 3, helix: 55, fluteLen: 16.73280865733177 }, 50, 1, 0.064, "contour", 3.2, 9.539448148356493],
+    [{ D: 6.35, z: 4, helix: 45, fluteLen: 19.91252916749219 }, 50, 1, 0.0508, "adaptive", 2.54, 10.28301686633286]
+  ];
+  for (const [t, Fmax, slopeMax, hexMax, kind, aeMax, apLock] of cases) {
+    const tool = { ...MAT, ...t };
+    const L = { nmax: 24000, Fmax, slopeMax, hexMax, hmMin: 0.005, Tmax: 0.6, eta: 0.8, Pmax: 1.5 };
+    const o = { apMax: t.fluteLen, kind, rough: true, aeMax, apLock };
+    const r = C.optimize(tool, L, o);
+    refused(r, /^No feasible cut/);
+    const m = r.reason.match(/A stepdown of ([\d.]+) mm works/);
+    assert.ok(m, r.reason);
+    assert.ok(+m[1] < apLock);
+    const v = C.optimize(tool, L, { ...o, apLock: +m[1] });
+    assert.ok(v.ok, `${m[1]} mm: ${v.reason}`);
+  }
+});
+
+test("a best point that fails the fine re-check falls back to the next one", () => {
+  const tool = { ...MAT, D: 8, z: 2, helix: 45, fluteLen: 30.75171951891469 };
+  const L = { nmax: 24000, Fmax: 15, slopeMax: 2.5, hexMax: 0.064, hmMin: 0.005, Tmax: 0.6, eta: 0.8, Pmax: 1.5 };
+  const r = C.optimize(tool, L, { apMax: tool.fluteLen, kind: "contour", rough: true, aeMax: 3.2 });
+  assert.ok(r.ok, r.reason);
+  const c = C.describe(C.normTool(tool), r.n, r.best.ae, r.best.ap, r.best.fz, 0.05);
+  assert.deepEqual(C.checkLimits(c, L, r.n), []);
+  assert.ok(r.best.hex >= 0.4 * L.hexMax * (1 - 1e-6), `hex ${r.best.hex}`);
 });
