@@ -465,12 +465,40 @@ def late_material_and_profiles():
     pg.close()
 
 
+def buttons_after_nothing():
+    """Found by the fuzz: buttons left stale when a reread brings nothing, or while results arrive."""
+    pg = Panel([P('adaptive', rough(), 'A', 1), P('adaptive', rough(), 'B', 2)])
+    pg.click('#tabAll')
+    pg.idle()
+    off = pg.evaluate("(() => { const k = opKey(ops[1]), R = results[k]; delete results[k]; renderApply();"
+                      " const o = [$('apply').disabled, $('apply').title]; results[k] = R; renderApply(); return o.concat($('apply').disabled); })()")
+    check('21 Apply waits until every row has a result', off == [True, 'Optimizing…', False], off)
+    pg.click('#tabOne')
+    pg.idle()
+    pg.evaluate("""(() => { const send = window.adsk.fusionSendData;
+        window.adsk.fusionSendData = (a, j) => a === 'readOps' ? JSON.stringify({ ok: false, empty: true, reason: 'Select an operation.', ops: [] }) : send(a, j); })()""")
+    pg.click('#savePreset')
+    pg.wait_for_timeout(300)
+    check('21 Save preset comes back when the reread finds nothing selected', not pg.is_disabled('#savePreset'))
+    pg.close()
+    pg = Panel([])
+    pg.wait_for_timeout(300)
+    pg.evaluate("$('apply').title = ''; loadOps({ ok: false, empty: true, reason: 'Select an operation.' })")   # as the first read finds it
+    check('21 a grey Apply says why with nothing selected', 'select an operation' in (pg.get_attribute('#apply', 'title') or ''), pg.get_attribute('#apply', 'title'))
+    pg.close()
+    pg = Panel([{'ok': False, 'operation': 'Drill', 'setup': 'Setup1', 'strategy': 'drill', 'id': 'd', 'reason': 'Not covered.'}])
+    check('21 the stepover and stepdown boxes are read only on an operation the model refuses',
+          not pg.is_editable('#c_ae') and not pg.is_editable('#c_ap'))
+    pg.close()
+
+
 def main():
     from playwright.sync_api import sync_playwright
     with sync_playwright() as pw:
         Panel.browser = pw.chromium.launch()
         for part in (stale, contract, overrides_per_document, flutes, typed_values, keep_boxes, confirm_guards, numbers,
-                     efficiency, slot_and_stock, finish_ramp, warnings, late_material_and_profiles):
+                     efficiency, slot_and_stock, finish_ramp, warnings, late_material_and_profiles,
+                     buttons_after_nothing):
             part()
         Panel.browser.close()
     check('no JavaScript errors', not ERRS, ERRS)

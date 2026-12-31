@@ -1220,6 +1220,7 @@ function loadOps(r, keepPlace){
   if(!r || !r.ok){
     if(!ops.length){ setMsg(r && r.reason || "Couldn’t read the selection."); renderCard(); }
     else setMsg(r && r.reason || "");
+    renderApply(); renderPreset();              // nothing new to show, but the buttons still say why
     return;
   }
   const prevKey = keepPlace && ops[idx] ? opKey(ops[idx]) : null;
@@ -1389,7 +1390,7 @@ function renderOne(){
     $("c_rf").title = `Rubbing: the ramp’s average chip is ${g(cr.hm, 2)} mm, under your min chip.`; }
   const eta = etaOf(L), kw = r => r && isFinite(r.Pc) ? r.Pc / eta : NaN; $("verdict").textContent = "";
   ["b_f","b_s","b_d"].forEach(i => { $(i).style.width = "0"; $(i).parentNode.classList.add("hidden"); });
-  if(!p || !p.ok){ $("c_ae").value = ""; $("c_ap").value = ""; drawCurve(null, null, L); return; }
+  if(!p || !p.ok){ $("c_ae").value = ""; $("c_ap").value = ""; $("c_ae").readOnly = $("c_ap").readOnly = true; drawCurve(null, null, L); return; }
   const geo = currentGeom(p), bore = p.kind === "bore";
   ["c_ae","c_ap"].forEach(i => { const slot = i === "c_ae" && p.kind === "slot", real = i === "c_ap" && realDepth(p) !== undefined; $(i).readOnly = bore || slot || real;
     $(i).title = bore ? "A bore from solid cuts full width; its depth per turn is the helix pitch, set by the hole and the angle." : slot ? "A slot is as wide as the tool." : real ? "The real depth from the card. Clear it there to type a stepdown." : ""; });
@@ -1811,15 +1812,17 @@ function renderApply(){
   const btn = $("apply"), t = applyTargets(), n = t.filter(p => pending(p)).length;
   if(applyArm && !t.length) disarm();          // the selection or a limit changed under the confirm
   const nSend = applyArm ? confirmPlan().length : 0;
-  btn.disabled = !FUSION || busy || !t.length || (!!applyArm && !nSend);
+  /* Not while results are still coming in: the click would write fewer (or more) ops than the button said. */
+  const shown = mode === "one" ? (ops[idx] ? [ops[idx]] : []) : ops, waiting = shown.some(p => p.ok && !results[opKey(p)]);
+  btn.disabled = !FUSION || busy || waiting || !t.length || (!!applyArm && !nSend);
   btn.textContent = busy ? "Applying…" : applyArm ? `Confirm: write ${nSend} op${nSend === 1 ? "" : "s"}` : n > 1 ? `Apply to ${n} ops` : "Apply";
   const doubt = (mode === "one" ? (ops[idx] && ops[idx].ok ? [ops[idx]] : []) : readable()).filter(flutesInDoubt).length;
   /* Why Apply is grey: the button's tooltip, and the footer line, where it can be seen. */
-  const shown = mode === "one" ? (ops[idx] ? [ops[idx]] : []) : ops, waiting = shown.some(p => p.ok && !results[opKey(p)]);
   const why = busy ? "" : !FUSION ? "Apply is off: open this panel in Fusion."
+    : waiting ? "Optimizing…"
     : doubt && !t.length ? "Apply is off: the tool has no flute count. Enter it on the card."
     : !t.length && optimizedOps().length ? "Apply is off: Fusion already holds these values. Change a limit, the pass or the selection."
-    : !t.length ? (!shown.length ? "Apply is off: select an operation in the CAM browser." : waiting ? "Optimizing…"
+    : !t.length ? (!shown.length ? "Apply is off: select an operation in the CAM browser."
       : !shown.some(p => p.ok) ? "Apply is off: the model doesn’t cover this operation." : "Apply is off: there is no result to write. See Results.")
     : applyArm && !nSend ? "Nothing to write with these choices. Untick Keep stock to leave, or Cancel." : "";
   btn.title = why || (!n ? "Fusion already holds these feeds and speeds."
@@ -1925,7 +1928,7 @@ addEventListener("focus", repaint);
 addEventListener("resize", repaint);
 document.addEventListener("visibilitychange", () => { if(!document.hidden) repaint(); });
 function reread(status, problems){
-  const done = () => { setStatus(status); setMsg(problems); renderApply(); repaint(); setTimeout(repaint, 1500); };
+  const done = () => { setStatus(status); setMsg(problems); renderApply(); renderPreset(); repaint(); setTimeout(repaint, 1500); };
   send("readOps", {}).then(r => { loadOps(r, true); done(); }, done);
 }
 
