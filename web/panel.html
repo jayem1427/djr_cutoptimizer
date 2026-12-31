@@ -593,11 +593,14 @@ function saveWorking(){
 /* ---------- operations ---------- */
 function opKey(p){ return p.id || `${p.setup}␟${p.operation}␟@${ops.indexOf(p)}`; }
 function toolKey(p){ return `T${p.toolNumber ?? "?"}·${g(p.tool && p.tool.D, 4)}`; }
+const HELIX_MAX = 75;                 // degrees: past this the force model means nothing
+const helixOk = v => typeof v === "number" && isFinite(v) && v >= 0 && v <= HELIX_MAX;
 function helixFor(p, L){
-  const o = overrides[toolKey(p)];
-  if(isFinite(o)) return { helix:o, assumed:false };
-  if(p.tool && p.tool.helix > 0) return { helix:p.tool.helix, assumed:false };
-  return { helix:L.helixDefault || 45, assumed:true };
+  const o = overrides[toolKey(p)], lib = p.tool && p.tool.helix;
+  if(helixOk(o)) return { helix:o, assumed:false };
+  if(lib > 0 && helixOk(lib)) return { helix:lib, assumed:false };
+  const bad = isFinite(o) ? `the stored ${+o}° is out of range` : lib > HELIX_MAX || lib < 0 ? `the tool library’s ${+lib}° is out of range` : "";
+  return { helix: helixOk(L.helixDefault) ? L.helixDefault : 45, assumed:true, note:bad };
 }
 function materialFor(p){
   const m = materialChoice || p.material;
@@ -641,7 +644,7 @@ function setPass(p, v){
 function roughStock(p){
   const s = { radial:0, axial:0 };
   readable().forEach(q => {
-    if(q.setup !== p.setup || isFinish(q) || !q.stock) return;
+    if(q.setup !== p.setup || isFinish(q) || !q.stock || q.stockOn === false) return;   // switched off: no stock is left
     if(q.stock.radial > s.radial) s.radial = q.stock.radial;
     if(q.stock.axial > s.axial) s.axial = q.stock.axial;
   });
@@ -654,6 +657,8 @@ function currentGeom(p){
   if(ps === "floor"){ const s = roughStock(p).axial; if(s > 0){ ap = s; from = "ap"; } }
   if(isFinite(o.ae)) { ae = o.ae; if(from === "ae") from = ""; }
   if(isFinite(o.ap)) { ap = o.ap; if(from === "ap") from = ""; }
+  /* A slot is as wide as the tool, whatever the pass, the roughing's stock or anything typed. */
+  if(p.kind === "slot"){ ae = p.tool.D; if(from === "ae") from = ""; }
   return { ae, ap, from };
 }
 /* What stays fixed for one op: finish passes keep both, slots keep the full width. */
@@ -665,8 +670,8 @@ function keeps(p){
 function currentCut(p, L){
   if(p.kind === "bore") return currentBore(p, L);
   const t = toolOf(p, L), { ae, ap } = currentGeom(p), n = p.op.n;
-  let fz = p.op.fz;
-  if(!(fz > 0) && p.op.vf > 0 && n > 0) fz = p.op.vf / (n * t.z);
+  /* From the feed and the flute count in use: op.fz was worked out with the library's count. */
+  const fz = p.op.vf > 0 && n > 0 ? p.op.vf / (n * t.z) : p.op.fz;
   if(!(ae > 0 && ap > 0 && n > 0 && fz > 0)) return null;
   const c = CutOpt.describe(CutOpt.normTool(t), n, Math.min(ae, t.D), ap, fz, STEP);
   c.defl = deflection(c.peak, t.D, stickoutFor(p).so);
@@ -969,7 +974,7 @@ function shortReason(r){
   return z ? `Too heavy at this stepdown: ${z} mm or less works.` : "Too heavy for your limits at this stepover and stepdown.";
 }
 /* The stepdown a refusal says would work ("A stepdown of 9.92 mm or less works"), or null. */
-function worksDepth(r){ return (String(r || "").match(/A stepdown of ([\d.]+) mm or less works/) || [])[1] || null; }
+function worksDepth(r){ return (String(r || "").match(/A stepdown of ([\d.]+) mm(?: or less)? works/) || [])[1] || null; }
 /* The field to relax for each limit the model names. */
 const LIMIT_FIELD = { "cutting force":"Max force", "cutting force at full width":"Max force", "force slope":"Force rise per degree",
   "feed rate":"Max feed", "spindle power":"Spindle power", "spindle torque":"Max spindle torque", "max chip thickness":"Max chip thickness",
@@ -1021,7 +1026,7 @@ function loadOps(r, keepPlace){
     return;
   }
   const prevKey = keepPlace && ops[idx] ? opKey(ops[idx]) : null;
-  ops = r.ops || []; results = {}; materialChoice = null;
+  ops = r.ops || []; ++runToken; results = {}; materialChoice = null;
   disarm(); adoptLegacyKeys();
   const j = prevKey ? ops.findIndex(p => opKey(p) === prevKey) : -1;
   idx = j >= 0 ? j : Math.max(0, ops.findIndex(p => p.ok));
@@ -1170,7 +1175,8 @@ function renderOne(){
   ["b_f","b_s","b_d"].forEach(i => { $(i).style.width = "0"; $(i).parentNode.classList.add("hidden"); });
   if(!p || !p.ok){ $("c_ae").value = ""; $("c_ap").value = ""; drawCurve(null, null, L); return; }
   const geo = currentGeom(p), bore = p.kind === "bore";
-  ["c_ae","c_ap"].forEach(i => { $(i).readOnly = bore; $(i).title = bore ? "A bore from solid cuts full width; its depth per turn is the helix pitch, set by the hole and the angle." : ""; });
+  ["c_ae","c_ap"].forEach(i => { const slot = i === "c_ae" && p.kind === "slot"; $(i).readOnly = bore || slot;
+    $(i).title = bore ? "A bore from solid cuts full width; its depth per turn is the helix pitch, set by the hole and the angle." : slot ? "A slot is as wide as the tool." : ""; });
   if(bore){ const bg = boreGeom(p); geo.ae = p.tool.D; geo.ap = bg.dia > 0 ? RampPlan.pitch(bg.dia, bg.angle) : NaN; }
   if(document.activeElement !== $("c_ae")) $("c_ae").value = geo.ae > 0 ? +g(geo.ae, 4).replace(/,/g,"") : "";
   if(document.activeElement !== $("c_ap")) $("c_ap").value = geo.ap > 0 ? +g(geo.ap, 4).replace(/,/g,"") : "";
@@ -1337,7 +1343,8 @@ function render(){ moreSummary(); renderMachine(); renderChipAuto(); if(mode ===
    lists what will be overwritten (stock to leave that differs, linked parameters) and the
    options, and stays until Confirm or Cancel. Python checks every write and puts an op back
    on failure. Afterwards the box lists every parameter written, old -> new. */
-let applyArm = 0, busy = false;
+let applyArm = 0, armedAt = 0, busy = false;
+const CONFIRM_WAIT_MS = 500;                  // a double click or a bounce must not run through the confirm
 let confirmOpts = { keep:{}, helix:true };    // the confirm box's choices: keep stock per op id, set the ramp helix
 let lastReport = null;                        // what the last Apply or Revert wrote, for the box and Copy report
 let boxHtml = null;
@@ -1580,11 +1587,12 @@ function onApply(){
   if(!t.length || busy) return;
   if(!applyArm){
     lastReport = null; boxHtml = null;
-    applyArm = true;
+    applyArm = true; armedAt = performance.now();
     /* Nothing to warn about or choose: the old quick second click, which times out. */
     if(!confirmHtml()) applyArm = setTimeout(() => { applyArm = 0; renderApply(); }, 4000);
     renderApply(); return;
   }
+  if(performance.now() - armedAt < CONFIRM_WAIT_MS) return;
   const plan = confirmPlan();
   if(!plan.length) return;
   disarm();
@@ -1712,7 +1720,8 @@ function drawCurve(cur, best, L){
 
 /* ---------- running ---------- */
 let schedTimer = null;
-function schedule(){ clearTimeout(schedTimer); schedTimer = setTimeout(run, 120); render(); }
+/* ++runToken at once: a step chain already queued was started with the old limits or ops. */
+function schedule(){ ++runToken; clearTimeout(schedTimer); schedTimer = setTimeout(run, 120); render(); }
 function run(){
   const token = ++runToken, L = readLimits();
   const todo = mode === "one" ? (ops[idx] && ops[idx].ok ? [ops[idx]] : []) : readable();
@@ -1730,7 +1739,7 @@ function run(){
   };
   step();
 }
-function invalidate(){ results = {}; schedule(); }
+function invalidate(){ ++runToken; results = {}; schedule(); }
 
 function setMode(m){
   mode = m;
@@ -1754,6 +1763,8 @@ function init(){
     const p = ops[idx]; if(p && p.ok) setPass(p, b.dataset.pass);
   }));
   $("apply").addEventListener("click", onApply);
+  /* A held Enter or Space repeats the click. */
+  $("apply").addEventListener("keydown", e => { if(e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault(); });
   $("revert").addEventListener("click", onRevert);
   $("applybox").addEventListener("change", onBox);
   $("applybox").addEventListener("click", onBox);
