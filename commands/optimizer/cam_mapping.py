@@ -205,6 +205,11 @@ def strategy_status(strategy: str) -> tuple[bool, str]:
     return False, f'The “{strategy}” strategy isn’t one the model covers (it covers adaptive, contour, pocket, slot, face and bore).'
 
 
+# Fusion tool types whose cutting edge the side-milling model doesn't describe. Fusion lets some
+# of them into a 2D contour (a chamfer mill or spot drill for chamfering). "tapered mill" is not a tap.
+_NOT_END_MILL = re.compile(r'chamfer|drill|sink|counter ?bore|reamer|\btap\b|thread|boring|probe|laser|waterjet|plasma')
+
+
 _FLUTES_IN_TEXT = re.compile(r'(?<![\w./,])(\d{1,2})\s*-?\s*(?:FLUTES?|FLT|FL)(?![A-Za-z\d])', re.IGNORECASE)
 
 
@@ -247,6 +252,10 @@ def build_payload(strategy: str, op_params: dict, tool_params: dict, op_name: st
     ok, kind_or_reason = strategy_status(strategy)
     label = strategy_label(strategy)
     card = {k: read_text(tool_params, names) for k, names in TOOL_TEXT.items()}
+    tool_type = read_text(tool_params, TOOL_NAMES['type']) or ''
+    if ok and _NOT_END_MILL.search(tool_type.lower()):
+        ok, kind_or_reason = False, (f'This operation’s tool is a {tool_type}. The model only covers end mills '
+                                     'cutting with their side, so its feeds would be wrong for this tool.')
     if not ok:
         return {'ok': False, 'reason': kind_or_reason, 'operation': op_name, 'strategy': strategy,
                 'strategyLabel': label, 'toolNumber': card['number']}

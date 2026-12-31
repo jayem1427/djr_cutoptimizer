@@ -1520,5 +1520,19 @@ class WebCopy(unittest.TestCase):
         self.assertIn('"Aluminium (wrought)":      { kc1:295,  mc:0.25, hexD:0.008,  hmMin:0.005, rampVc:244 }', html)
 
 
+class SecondReview(_Base):
+    def test_non_end_mill_tool_is_refused(self):
+        for kind in ('chamfer mill', 'spot drill', 'drill', 'counter sink', 'tap right hand', 'thread mill', 'reamer'):
+            rows = [('tool_diameter', '6 mm', 0.6), ('tool_numberOfFlutes', '2', 2), ('tool_type', f"'{kind}'", kind)]
+            op = _fake_op('contour2d', tool_rows=rows)
+            p = self.read(_doc_with('A', op), op)['ops'][0]
+            self.assertFalse(p['ok'], kind)
+            self.assertIn(kind, p['reason'])
+        for kind in ('flat end mill', 'ball end mill', 'bull nose end mill', 'face mill', 'tapered mill'):
+            rows = [('tool_diameter', '6 mm', 0.6), ('tool_numberOfFlutes', '2', 2), ('tool_type', f"'{kind}'", kind)]
+            op = _fake_op(tool_rows=rows)
+            self.assertTrue(self.read(_doc_with('A', op), op)['ops'][0]['ok'], kind)
+
+
 if __name__ == '__main__':
     unittest.main()
