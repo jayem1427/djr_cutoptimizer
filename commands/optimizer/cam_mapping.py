@@ -449,7 +449,7 @@ def fingerprint(payload: dict, guid: Optional[str]) -> str:
     def pick(d, keys):
         return [r((d or {}).get(k)) for k in keys]
     return json.dumps([payload.get('strategy'), payload.get('kind'), guid,
-                       pick(payload.get('tool'), ('D', 'z', 'cornerR', 'fluteLen', 'helix')),
+                       pick(payload.get('tool'), ('D', 'z', 'cornerR', 'fluteLen', 'stickout', 'helix')),
                        pick(payload.get('op'), ('ae', 'ap')), bool(payload.get('singleDepth')),
                        pick(payload.get('ramp'), ('angle', 'dia', 'minDia', 'type')),
                        pick(payload.get('bore'), ('hole', 'angle', 'useAngle', 'pitch', 'stock', 'finishing',

@@ -1533,6 +1533,15 @@ class SecondReview(_Base):
             op = _fake_op(tool_rows=rows)
             self.assertTrue(self.read(_doc_with('A', op), op)['ops'][0]['ok'], kind)
 
+    def test_apply_refused_after_the_stickout_changed(self):
+        op = _fake_op()
+        p = self.read(_doc_with('A', op), op)['ops'][0]
+        op.tool.parameters.itemByName('tool_bodyLength').expression = '45 mm'
+        r = OptimizerCommand.apply([self.item(p)], 0.05)
+        self.assertEqual(r['applied'], 0, r)
+        self.assertIn('changed in Fusion', r['results'][0]['reason'])
+        self.assertEqual(self.speeds(op), ORIGINAL)
+
 
 if __name__ == '__main__':
     unittest.main()
