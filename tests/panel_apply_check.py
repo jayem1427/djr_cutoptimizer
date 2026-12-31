@@ -173,13 +173,13 @@ def main():
         check('a ramp left alone holds its rpm, or scales its feed with the new rpm',
               held['own'] == {'rampN': held['n']} and abs(held['scaled'].get('rampVf', 0) - held['vf'] * 1.5) < 1e-6, held)
         # force-bound: the helix stays inside 75 % of the force limit, going narrower if it must
-        page.fill('#Fmax', '15')
+        page.fill('#Fmax', '25')
         page.press('#Fmax', 'Tab')
         page.wait_for_timeout(1200)
         fb = page.evaluate('(() => { const r = results[opKey(ops[idx])].ramp || {}; return { skip: r.skip, peak: r.edge && r.edge.peak, dia: r.dia, narrowed: !!r.narrowed, end: r.endChip }; })()')
-        print('--- Fmax 15 ramp', fb)
-        check('Fmax 15: a narrower helix carries the ramp inside 75 % of the force limit',
-              not fb['skip'] and fb['peak'] <= 11.3 and fb['narrowed'] and fb['dia'] < 6.0, fb)
+        print('--- Fmax 25 ramp', fb)
+        check('Fmax 25: a narrower helix carries the ramp inside 75 % of the force limit',
+              not fb['skip'] and fb['peak'] <= 18.75 and fb['narrowed'] and fb['dia'] < 6.0, fb)
         page.fill('#Fmax', '100')
         page.press('#Fmax', 'Tab')
         page.wait_for_timeout(1200)

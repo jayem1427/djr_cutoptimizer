@@ -97,5 +97,6 @@ None of this replaces a real Fusion run. Be explicit about what was verified in 
 
 - Force slope near a whole flute pitch is one-sided: smooth just *below* m·pitch, full entry slope immediately above. `robustSlope` takes the worst within ±0.05 mm, and the optimizer snaps to `m·pitch − tol`.
 - With no max chip thickness, kc's chip-thinning reward pushes toward thick chips; v0.3 fills max chip from the material table. With no max feed, thin stepovers allow very high feeds; the panel hints to set Max feed.
+- Wrought aluminium `kc1` is 480 in `panel.html` (owner's choice, 2026-12-31, from the measured loads in #23) and 295 in cutcalculator, where it is matched to Sandvik. Don't "sync" them. `kcal` multiplies on top, so it stays at 1 unless new measurements say otherwise.
 - Deflection uses the PEAK force (the calculator used the mean). A deflection limit is converted to an equivalent force cap per op (`effLimits`).
 - Don't copy FSWizard's data or methods (EULA).

@@ -186,7 +186,7 @@ Used when **Max chip thickness** / **Min chip thickness** are blank. For solid c
 
 | Material | k<sub>c1</sub> (N/mm²) | m<sub>c</sub> | Max chip | 1/4" tool | Min chip |
 |---|---|---|---|---|---|
-| Aluminium (wrought) | 295 | 0.25 | 0.008 × D | 0.051 mm | 0.005 mm |
+| Aluminium (wrought) | 480 | 0.25 | 0.008 × D | 0.051 mm | 0.005 mm |
 | Aluminium (cast) | 345 | 0.25 | 0.007 × D | 0.044 mm | 0.005 mm |
 | Brass / bronze | 550 | 0.25 | 0.006 × D | 0.038 mm | 0.005 mm |
 | Copper | 900 | 0.25 | 0.005 × D | 0.032 mm | 0.008 mm |
@@ -202,7 +202,7 @@ Used when **Max chip thickness** / **Min chip thickness** are blank. For solid c
 | Nickel superalloy | 2650 | 0.25 | 0.003 × D | 0.019 mm | 0.015 mm |
 | Plastic | 180 | 0.22 | 0.010 × D | 0.064 mm | 0.020 mm |
 
-Only wrought aluminium k<sub>c1</sub> is calibrated (to Sandvik CoroPlus; cast aluminium is scaled from it). The other k<sub>c1</sub> values are uncalibrated reference values.
+Wrought aluminium k<sub>c1</sub> 480 comes from loads measured on the LemonTart in 6061: clearing cuts took about 1.3 to 1.75 times the force that Sandvik's 295 predicts, and 480 is 1.63 times. Helical ramps measured higher still and wall finishing about 0.9 times, so it is a shop value and not an exact fit. The web calculator still uses 295. The other values are uncalibrated reference values (cast aluminium is scaled from the 295).
 
 ## How it works
 
