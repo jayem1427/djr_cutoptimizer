@@ -264,6 +264,7 @@ canvas{ display:block; width:100%; height:128px; }
           <div class="r" title="Runout of the tool in the collet (total indicator reading). One tooth cuts that much more per tooth and one that much less, so the max chip must hold at feed per tooth + runout and the min chip at feed per tooth - runout. Blank = ignored."><label for="tir">Tool runout (TIR)</label><div class="box"><input id="tir" class="num" inputmode="decimal"><span>mm</span></div></div>
           <div class="r" title="Share of the programmed feed your machine really reaches on adaptive paths. Acceleration and jerk limits slow every arc and direction change, and the chip gets thinner there. The min chip must still hold at this feed. Blank = the full feed is reached."><label for="feedReach">Feed actually reached</label><div class="box"><input id="feedReach" class="num" inputmode="decimal"><span>%</span></div></div>
           <div class="grp">Cut</div>
+          <div class="r" title="Measured load divided by the panel’s force. It multiplies the material’s cutting force (kc1) everywhere: cuts, ramps, bores and graphs. Blank = 1."><label for="kcal">Force calibration</label><div class="box"><input id="kcal" class="num" inputmode="decimal" placeholder="1"><span>×</span></div></div>
           <div class="r" title="Largest stepover the optimizer may choose, as a share of the tool diameter. It doesn't apply to slots or to a stepover you keep. On adaptives it also stays under Fusion's own cap. Adaptive clearing is meant to run light and fast; 40% is a common upper end."><label for="aePct">Max stepover</label><div class="box"><input id="aePct" class="num" inputmode="decimal"><span>% Ø</span></div></div>
           <div class="r" title="How far the tool may bend at the peak force, from its stickout and diameter (plus the machine, when Machine stiffness is set). Blank = 1% of the tool diameter (shown in grey): enough for roughing, and it keeps the bending stress far from what breaks carbide."><label for="deflMax" id="deflLbl">Max tool deflection</label><div class="box"><input id="deflMax" class="num" inputmode="decimal"><span>mm</span></div></div>
           <div class="r" title="Lowest cutting (surface) speed at the tool's edge. Blank = no lower limit."><label for="vcMin">Min cutting speed</label><div class="box"><input id="vcMin" class="num" inputmode="decimal"><span>m/min</span></div></div>
@@ -394,9 +395,9 @@ const MATERIALS = {
 const E_CARBIDE = 600000;   // N/mm², solid carbide (same as the calculator)
 const DEFAULT_MAT = "Aluminium (wrought)";
 const VERSION = "0.15.0";
-const LIMIT_FIELDS = ["Fmax","slopeMax","hexMax","hmMin","nmax","aePct","vfmax","deflMax","vcMin","vcMax","helixDefault","pmax","tmax","eta","deflFinish","clearance","feedReach","rampMax","rampChipMin","rampVc","tir","stiffness","accelMax","roughAeMin","roughChipMin","boreFinish"];
+const LIMIT_FIELDS = ["Fmax","slopeMax","hexMax","hmMin","nmax","aePct","vfmax","deflMax","vcMin","vcMax","helixDefault","pmax","tmax","eta","deflFinish","clearance","feedReach","rampMax","rampChipMin","rampVc","tir","stiffness","accelMax","roughAeMin","roughChipMin","boreFinish","kcal"];
 const DEFAULT_LIMITS = { Fmax:30, slopeMax:2.5, hexMax:"", hmMin:"", nmax:24000, aePct:40, vfmax:"", deflMax:"", vcMin:"", vcMax:"", helixDefault:45, pmax:1.5, tmax:0.6, eta:0.8,
-  deflFinish:0.01, clearance:0.05, feedReach:"", rampMax:"", rampChipMin:"", rampVc:"", tir:"", stiffness:"", accelMax:"", roughAeMin:"", roughChipMin:"", boreFinish:"" };
+  deflFinish:0.01, clearance:0.05, feedReach:"", rampMax:"", rampChipMin:"", rampVc:"", tir:"", stiffness:"", accelMax:"", roughAeMin:"", roughChipMin:"", boreFinish:"", kcal:"" };
 const DEFAULT_CLEARANCE = 0.05;
 const WORKING = "__working";          // auto-saved working limits; hidden from the profile list
 const STEP = 0.1;
@@ -435,6 +436,7 @@ function setVal(id, v){ const el = $(id); el.value = v === undefined || v === nu
 /* The value a limit field takes for a number typed or stored; NaN = not allowed there. */
 function limitValue(id, v){
   if(id === "helixDefault" && !(v <= HELIX_MAX)) return NaN;
+  if(id === "kcal" && !(v >= 0.3 && v <= 5)) return NaN;
   if(id === "eta" && v > 1) return v <= 100 ? v / 100 : NaN;     // typed as a percentage
   return v;
 }
@@ -453,7 +455,7 @@ function commitLimit(id){
     el.value = prev;
     const lbl = document.querySelector(`label[for="${id}"]`);
     badEntry((lbl ? lbl.textContent : id).replace(" · auto", ""), text, prev,
-      id === "helixDefault" ? `0 to ${HELIX_MAX}` : id === "eta" ? "0 to 1, or a percentage" : "");
+      id === "helixDefault" ? `0 to ${HELIX_MAX}` : id === "eta" ? "0 to 1, or a percentage" : id === "kcal" ? "0.3 to 5" : "");
     return false;
   }
   setVal(id, out); goodEntry();
@@ -562,6 +564,7 @@ function storedLimits(){ const L = readLimits(); LIMIT_FIELDS.forEach(k => { if(
 function etaOf(L){ const v = L.eta; return v > 0 && v <= 1 ? v : v > 1 && v <= 100 ? v / 100 : DEFAULT_LIMITS.eta; }
 function moreSummary(){
   const L = readLimits(), parts = [];
+  if(kcalOf(L) !== 1) parts.push(`force ×${plain(L.kcal, 3)}`);
   if(L.nmax) parts.push(`${f(L.nmax,0)} rpm`);
   if(L.aePct > 0) parts.push(`stepover ≤ ${f(L.aePct,0)}%`);
   if(L.vfmax) parts.push(`feed ≤ ${f(L.vfmax,0)}`);
@@ -683,9 +686,11 @@ function flutesFor(p){
 }
 /* A typed count that isn't the library's: said on the card and in the verdict. */
 function typedFlutes(p){ const f = flutesFor(p); return f.src === "typed" && f.z !== f.lib ? f : null; }
+/* The shop's force calibration: measured load over the model's. Blank = 1. */
+function kcalOf(L){ return L.kcal > 0 ? L.kcal : 1; }
 function toolOf(p, L){
   const { kc1, mc } = MATERIALS[materialFor(p)];
-  return { D:p.tool.D, z:flutesFor(p).z || 2, helix:helixFor(p, L).helix, kc1, mc, rake:0, kappa:90, fluteLen:p.tool.fluteLen };
+  return { D:p.tool.D, z:flutesFor(p).z || 2, helix:helixFor(p, L).helix, kc1: kc1 * kcalOf(L), mc, rake:0, kappa:90, fluteLen:p.tool.fluteLen };
 }
 /* Pass and geometry overrides belong to one operation of one document: two documents can hold the
    same setup, name and operation id. Keys without the separator are from older versions. */
@@ -1149,6 +1154,7 @@ const WHY_END = "On a helix the end teeth cut too: each takes a chip as thick as
 const endTxt = (chip, share) => `End teeth ${um(chip)} µm a tooth, ${f(share * 100,0)}% of the metal: not held to a minimum.`;
 const WHY_LOAD = "A helix may use " + Math.round(RampPlan.LOAD_FRAC * 100) + "% of your force, torque and power limits: the force model sees the side teeth only, and the end teeth's cut comes on top.";
 const WHY_CENTRE = "The tool's centre cuts at almost no surface speed, where aluminium welds first.";
+const STICKOUT_ASK = "Deflection limits this and the stickout is assumed: enter the real stickout";
 /* A refusal as a headline, what to change, and the model's own sentence as the detail. */
 function failHtml(p, opt, L){
   const r = opt.reason || "";
@@ -1166,6 +1172,7 @@ function failHtml(p, opt, L){
   else { const kept = [kp.ae && p.kind !== "slot" && "Keep stepover", kp.ap && !real && "Keep stepdown"].filter(Boolean);
     if(kept.length) fix.push(`Untick <b>${kept.join("</b> and <b>")}</b>.`); }
   const relax = [field && `raise <b>${field}</b>`, floor ? "lower <b>Min rough chip</b>" : "lower <b>Min chip thickness</b>"].filter(Boolean).join(", or ");
+  if(/deflection/.test(lim) && stickoutFor(p).assumed) fix.unshift(`<b>${STICKOUT_ASK}.</b>`);
   fix.push(`${fix.length ? "Or " : ""}${fix.length ? relax : relax[0].toUpperCase() + relax.slice(1)}.`);
   return verdictHtml(tip(`No result: too heavy for your limits${lim ? ` (${esc(lim)})` : ""}`, z ? r.replace(/ A stepdown of .*$/, "") : r), [], [["What to change", fix, "act"]], "bad");
 }
@@ -1381,6 +1388,7 @@ function renderOne(){
       if(geo.from === "ap") notes.push(`Stepdown ${g(geo.ap,3)} mm: the roughing’s floor stock.`);
     }
     else if(!bore) notes.push(keptText(p));
+    if(stickoutFor(p).assumed && /^deflection/.test(b.bindLabel)) act.push(STICKOUT_ASK + ".");
     if(R.free) act.push(tip(freeText(R.free), "Untick Keep in Limits to get the free cut" + (R.free.ap ? ". It is compared at no more than the current stepdown" : "") + ". Apply writes only what you see above."));
     if(opt.snapped) notes.push(tip("Depth set just under a flute pitch.", "Just under a whole flute pitch is where the force is smoothest."));
     if(cur){
@@ -1472,6 +1480,7 @@ function renderOne(){
     if(stickoutFor(p).assumed && dl) assumed.push(tip(`Stickout ${g(stickoutFor(p).so,3)} mm`, "It sets the deflection. Enter the real one on the card."));
     if(!MATERIALS[p.material]) assumed.push(`Material ${esc(materialFor(p))} (not saved on the setup)`);
     const also = [], tz = typedFlutes(p);
+    if(kcalOf(L) !== 1) also.push(`Force ×${plain(L.kcal, 3)} (calibration)`);
     if(tz) also.push(`Flutes: ${tz.z} typed, ${tz.lib === null ? "library has none" : `library says ${tz.lib}`}`);
     if(!(L.Fmax > 0)) also.push("No force limit set");
     $("verdict").innerHTML = verdictHtml(`${opt.bore ? "Lightest cut that still makes a chip." : `Limited by <b>${esc(b.bindLabel)}</b>.`}${gainTxt}`, notes, [["Act on this", act, "act"], [bore ? "Bore" : "Ramp", rampL], ["Assumed", (assumed.length ? [assumed.join(" · ") + ". Set on the card."] : []).concat(also)]]);
