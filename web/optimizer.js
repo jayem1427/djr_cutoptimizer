@@ -21,10 +21,21 @@
   const STRAIGHT_FLUTE_DEG = 1;
   /** Reference feed per tooth used to evaluate geometry before scaling. */
   const FZ_REF = 0.05;
+  /** Steepest helix the model takes (deg). No end mill is near it. */
+  const MAX_HELIX_DEG = 80;
+  /** Bounds that keep a typo from looping for ages: flute count, and turns a flute winds over the depth. */
+  const MAX_FLUTES = 100, MAX_TURNS = 1000;
+  /** How many next-best points are tried when the best one fails its fine re-check. */
+  const MAX_RETRIES = 40;
 
   const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
   const isNum = x => typeof x === "number" && isFinite(x);
   const pos = x => isNum(x) && x > 0;
+  const helixOk = h => isNum(h) && h >= 0 && h <= MAX_HELIX_DEG;
+  /** Share of spindle power and torque that reaches the cut; anything outside (0, 1] counts as 1. */
+  const efficiency = eta => pos(eta) && eta <= 1 ? eta : 1;
+  /** Turns one flute winds around the tool over the depth ap. */
+  const fluteTurns = (D, helixDeg, ap) => ap * Math.tan(Math.max(helixDeg, 0.5) * RAD) / (Math.PI * D);
 
   /* ---------- chip geometry ---------- */
 
@@ -49,7 +60,7 @@
   }
   /** Axial distance between flutes: smooth stepdowns are whole multiples of this. */
   function flutePitch(D, z, helixDeg) {
-    if (!(helixDeg >= STRAIGHT_FLUTE_DEG)) return Infinity;
+    if (!(helixOk(helixDeg) && helixDeg >= STRAIGHT_FLUTE_DEG)) return Infinity;
     return Math.PI * D / (z * Math.tan(helixDeg * RAD));
   }
 
@@ -81,10 +92,18 @@
    * Tangential force vs rotation for climb milling, integrated exactly along the axis.
    * D, ap, ae, fz in mm; helix in degrees; kc in N/mm². Returns N per sample,
    * sample i at i·stepDeg, one full revolution.
+   * A helix outside 0..80 (or not finite) is read as a straight flute, which has the highest peak
+   * force and force rise of any helix. D, ae, ap, fz, z or stepDeg that make no cut throw. A kc that
+   * isn't a positive number, or a depth of over MAX_TURNS flute turns, gives NaN samples.
    */
   function forceCurve(D, z, helixDeg, ae, ap, fz, kc, stepDeg = 0.25) {
+    if (![D, ae, ap, fz].every(pos) || !(Number.isInteger(z) && z >= 1 && z <= MAX_FLUTES) || !(stepDeg >= 0.001 && stepDeg <= 360)) {
+      throw new RangeError(`forceCurve: no such cut (D ${D}, z ${z}, ae ${ae}, ap ${ap}, fz ${fz}, step ${stepDeg}°)`);
+    }
+    const helix = helixOk(helixDeg) ? helixDeg : 0;
+    if (!pos(kc) || !(fluteTurns(D, helix, ap) <= MAX_TURNS)) return new Array(Math.max(1, Math.round(360 / stepDeg))).fill(NaN);
     const R = D / 2;
-    const tb = Math.tan(Math.max(helixDeg, 0.5) * RAD);
+    const tb = Math.tan(Math.max(helix, 0.5) * RAD);
     const Rt = R / tb;                                   // axial height per radian of lag
     const lag = ap / Rt;                                 // angular lag across the full depth
     const th0 = Math.PI - Math.acos(Math.max(-1, 1 - Math.min(ae, D) / R));
@@ -128,6 +147,8 @@
       if (d > slope) { slope = d; slopeAt = i * step; }
     }
     const mean = sum / N;
+    // A curve that couldn't be worked out has no statistics, rather than a slope of 0.
+    if (Number.isNaN(sum)) return { peak: NaN, min: NaN, mean: NaN, ripple: NaN, maxSlope: NaN, slopeAt: 0, step: stepDeg ?? step };
     return { peak, min, mean, ripple: mean > 0 ? (peak - min) / mean : 0, maxSlope: Math.max(0, slope), slopeAt, step: stepDeg ?? step };
   }
 
@@ -160,6 +181,39 @@
       kappa: isNum(+t.kappa) && +t.kappa > 0 ? +t.kappa : 90,
       fluteLen: pos(+t.fluteLen) ? +t.fluteLen : null
     };
+  }
+
+  /* ---------- input checks ---------- */
+
+  const given = x => x !== undefined && x !== null;
+  /** Upper limits (+Infinity is the same as none) and the values that must be finite. All are 0 or more. */
+  const MAX_LIMITS = { nmax: "max spindle speed", vfmax: "max feed rate", Fmax: "max cutting force", slopeMax: "max force slope",
+    Pmax: "max spindle power", Tmax: "max spindle torque", hexMax: "max chip thickness", vcMax: "max cutting speed" };
+  const MIN_LIMITS = { hmMin: "min chip thickness", vcMin: "min cutting speed", tir: "tool runout", apTol: "depth tolerance" };
+
+  /** Why the inputs can't be optimized, or null. */
+  function inputError(t, L, o) {
+    const show = v => typeof v === "string" ? JSON.stringify(v) : Number.isNaN(v) ? "a blank or non-number" : String(v);
+    if (!pos(+t.D) || !pos(+t.kc1)) return "Tool diameter, kc1 and mc must be set.";
+    if (t.mc !== undefined && !(+t.mc >= 0 && +t.mc < 1)) return `mc must be at least 0 and under 1 (got ${show(t.mc)}).`;
+    const z = +t.z, helix = given(t.helix) ? +t.helix : t.helix === null ? 0 : NaN;
+    if (!(Number.isInteger(z) && z >= 1 && z <= MAX_FLUTES)) return `The flute count must be a whole number from 1 to ${MAX_FLUTES} (got ${show(t.z)}).`;
+    if (!helixOk(helix)) return `The helix angle must be from 0 to ${MAX_HELIX_DEG}° (got ${show(t.helix)}). Set the tool's helix angle.`;
+    if (given(t.rake) && !(+t.rake > -90 && +t.rake < 90)) return `The rake angle must be between -90 and 90° (got ${show(t.rake)}).`;
+    if (given(t.kappa) && !(+t.kappa > 0 && +t.kappa <= 90)) return `The entering angle must be over 0 and at most 90° (got ${show(t.kappa)}).`;
+    for (const [k, name] of Object.entries(MAX_LIMITS)) {
+      if (given(L[k]) && !(typeof L[k] === "number" && L[k] >= 0)) return `The ${name} limit (${k}) must be a number, 0 or more (got ${show(L[k])}). Leave it unset for no limit.`;
+    }
+    for (const [k, name] of Object.entries(MIN_LIMITS)) {
+      if (given(L[k]) && !(isNum(L[k]) && L[k] >= 0)) return `The ${name} (${k}) must be a number, 0 or more (got ${show(L[k])}). Leave it unset to ignore it.`;
+    }
+    if (given(L.eta) && !(pos(L.eta) && L.eta <= 1)) return `Spindle efficiency must be over 0 and at most 1, for example 0.8 (got ${show(L.eta)}).`;
+    for (const k of ["aeLock", "apLock", "aeMin", "aeMax", "apMin", "apMax"]) {
+      if (given(o[k]) && !pos(o[k])) return `${k} must be a number over 0 (got ${show(o[k])}).`;
+    }
+    const depth = o.apLock || o.apMax || (pos(+t.fluteLen) ? +t.fluteLen : 3 * t.D);
+    if (!(fluteTurns(+t.D, helix, depth) <= MAX_TURNS)) return `A depth of ${depth} mm is unrealistic for a ${+t.D} mm tool: check the depth and the diameter.`;
+    return null;
   }
 
   /** The spindle speed the optimizer uses: as fast as rpm and vc limits allow. */
@@ -234,7 +288,7 @@
       if (peakF > 0) caps.push(["forceFull", FZ_REF * Math.pow(L.Fmax / peakF, e)]);
     }
     if (pos(L.vfmax)) caps.push(["feed", L.vfmax / (z * n)]);
-    const Pc0 = ae * ap * FZ_REF * z * n * kc0 / 60e6, eta = pos(L.eta) ? L.eta : 1;
+    const Pc0 = ae * ap * FZ_REF * z * n * kc0 / 60e6, eta = efficiency(L.eta);
     if (pos(L.Pmax)) caps.push(["power", FZ_REF * Math.pow(L.Pmax * eta / Pc0, e)]);
     if (pos(L.Tmax)) {
       // Motor torque = cutting torque / eta. Cutting torque Mc = Pc·30e3/(π·n); it doesn't depend on n.
@@ -293,7 +347,8 @@
     const L = Object.assign({ hmMin: 0.005, eta: 1 }, limits);
     const fail = reason => ({ ok: false, reason });
 
-    if (![tool.D, tool.kc1].every(pos) || !(tool.mc >= 0 && tool.mc < 1)) return fail("Tool diameter, kc1 and mc must be set.");
+    const bad = inputError(toolIn, L, opts);
+    if (bad) return fail(bad);
     const straight = !(tool.helix >= STRAIGHT_FLUTE_DEG);
     if (straight && pos(L.slopeMax)) {
       return fail("Force slope is unbounded for a straight-flute tool (helix near 0°), so it can't be limited. Clear the slope limit or set the tool's helix angle.");
@@ -315,6 +370,7 @@
     const X = { noThin: NO_THINNING_KINDS.includes(kind), fullWidth: kind === "pocket",
       hexFloor: hexFrac > 0 && pos(L.hexMax) ? hexFrac * L.hexMax : 0 };
     const ev = (ae, ap, step) => evaluate(tool, L, n, ae, ap, step, X);
+    const pool = [];                                     // every feasible point seen, for step 4
     const apMax = pos(opts.apMax) ? opts.apMax : (tool.fluteLen || 3 * D);
     const apMin = Math.min(pos(opts.apMin) ? opts.apMin : 0.1 * D, apMax);
     const aeLock = pos(opts.aeLock) ? Math.min(opts.aeLock, D) : null;
@@ -326,6 +382,7 @@
     // 1. coarse grid
     const cells = aes.map(ae => aps.map(ap => ev(ae, ap, gridStep)));
     let bi = -1, bj = -1, bestQ = 0;
+    cells.forEach(row => row.forEach(c => { if (c.feasible && c.Q > 0) pool.push(c); }));
     cells.forEach((row, i) => row.forEach((c, j) => { if (c.feasible && c.Q > bestQ) { bestQ = c.Q; bi = i; bj = j; } }));
 
     if (bi < 0) {
@@ -340,9 +397,8 @@
         // A rough floor is what fails. With a locked depth, say which depth would work.
         let hint = apLock ? "" : " Raise the limit or use a different tool.";
         if (apLock) {
-          const o = Object.assign({}, opts, { apLock: undefined, apMax: apLock });
-          const r = apLock > apMin ? optimize(toolIn, limits, o) : null;
-          hint = r && r.ok ? ` A stepdown of ${r.best.ap.toFixed(2)} mm or less works: reduce the stepdown rather than thin the cut.`
+          const d = opts.noHint ? null : workingDepth(toolIn, limits, opts, apLock, apMin);
+          hint = d ? ` A stepdown of ${d} mm works: reduce the stepdown rather than thin the cut.`
             : " Reduce the stepdown, raise the limit or use a different tool.";
         }
         return Object.assign(fail(
@@ -351,7 +407,7 @@
           extra, { floor: "roughChip" });
       }
       return Object.assign(fail(
-        `No feasible cut: the ${lim} limit forces chips thinner than the ${+(+L.hmMin).toFixed(4)} mm minimum chip thickness${runout} at every stepover and depth tried. ` +
+        `No feasible cut: the ${lim} limit forces chips thinner than the ${+(+L.hmMin || 0).toFixed(4)} mm minimum chip thickness${runout} at every stepover and depth tried. ` +
         `Raise the ${lim} limit, lower the minimum chip thickness, or use a different tool.`),
         extra);
     }
@@ -367,6 +423,7 @@
       let ci = 0, cj = 0;
       ra.forEach((ae, i) => rp.forEach((ap, j) => {
         const c = ev(ae, ap, refineStep);
+        if (c.feasible && c.Q > 0) pool.push(c);
         if (c.feasible && c.Q > best.Q * (1 + 1e-12)) { best = c; ci = i; cj = j; }
       }));
       if (!aeLock) [aeLo, aeHi] = around(ra, ci);
@@ -404,7 +461,13 @@
     }
 
     // 4. final fz from a fine force curve, so every limit holds at 0.05°
-    const fin = ev(best.ae, best.ap, verifyStep);
+    let fin = ev(best.ae, best.ap, verifyStep);
+    if (!fin.feasible) {
+      // The coarser curves flattered it. Take the next-best point that does hold at 0.05°.
+      const next = pool.filter(c => c.ae !== best.ae || c.ap !== best.ap).sort((a, b) => b.Q - a.Q);
+      for (let k = 0; !fin.feasible && k < Math.min(next.length, MAX_RETRIES); k++) fin = ev(next[k].ae, next[k].ap, verifyStep);
+      snapped = null;
+    }
     if (!fin.feasible) return fail("The best point failed its fine re-check. Try a looser limit or a finer grid.");
     // Shave the feed so no limit is beaten by rounding, but not below a floor it only just meets.
     const fz = Math.max(fin.fz * (1 - 1e-9), fin.fzLow);
@@ -420,6 +483,22 @@
     };
   }
 
+  /**
+   * A stepdown under the locked one that does work, as a 2-decimal string, or null. Every value
+   * returned has been through optimize() as a locked depth, so it can be typed back in.
+   */
+  function workingDepth(toolIn, limits, opts, apLock, apMin) {
+    if (!(apLock > apMin)) return null;
+    const run = extra => optimize(toolIn, limits, Object.assign({}, opts, extra, { noHint: true }));
+    const free = run({ apLock: undefined, apMax: apLock });
+    if (!free.ok) return null;
+    for (const share of [1, 0.9, 0.75, 0.5]) {
+      const d = Math.floor(free.best.ap * share * 100 + 1e-6) / 100;
+      if (d > 0 && d < apLock && run({ apLock: d }).ok) return d.toFixed(2);
+    }
+    return null;
+  }
+
   /** Check a cut against limits. Returns a list of { limit, value, max } that fail. */
   function checkLimits(r, L, n) {
     const bad = [];
@@ -427,8 +506,8 @@
     over("force", r.peak, L.Fmax);
     over("slope", isNum(r.robustSlope) ? r.robustSlope : r.maxSlope, L.slopeMax);
     over("feed", r.vf, L.vfmax);
-    over("power", r.Pc / (pos(L.eta) ? L.eta : 1), L.Pmax);
-    over("torque", r.Mc / (pos(L.eta) ? L.eta : 1), L.Tmax);
+    over("power", r.Pc / efficiency(L.eta), L.Pmax);
+    over("torque", r.Mc / efficiency(L.eta), L.Tmax);
     const tir = pos(L.tir) ? L.tir : 0, hexK = pos(r.fz) ? r.hex / r.fz : 0, hmK = pos(r.fz) ? r.hm / r.fz : 0;
     over("hexMax", r.hex + tir * hexK, L.hexMax);
     over("rpm", n, L.nmax);
@@ -439,7 +518,7 @@
   }
 
   return {
-    VERSION: "1.2.0",
+    VERSION: "1.3.0",
     STRAIGHT_FLUTE_DEG, LIMIT_LABEL, ROUGH_AE_FRAC, ROUGH_HEX_FRAC, NO_THINNING_KINDS,
     engagement, hmPerFz, hexPerFz, kcAt, flutePitch,
     AP_TOL, cutModel, forceCurve, forceStats, robustSlope, slopePerMs, slopeClosedForm,
