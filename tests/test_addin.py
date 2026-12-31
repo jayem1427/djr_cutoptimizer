@@ -6,12 +6,14 @@ Add-in tests that run without Fusion. Stdlib only:
 A small fake of adsk.core / adsk.cam covers the "never crash" paths: no document,
 no CAM, nothing selected, unsupported operation.
 """
+import importlib.util
 import json
 import os
 import sys
 import tempfile
 import types
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)                      # the repo is the add-in folder, named djr_cutoptimizer
@@ -1079,6 +1081,66 @@ class Profiles(unittest.TestCase):
             with open(profiles.profiles_path(d), 'w') as f:
                 f.write('{nope')
             self.assertEqual(profiles.load(d), {})
+
+
+_SMALL_TOOL = [('tool_diameter', '2 mm', 0.2), ('tool_numberOfFlutes', '2', 2)]
+
+
+def _doc_with(name, *ops):
+    doc = _cam_doc(name)
+    _fake_setup('Setup1', ops)
+    doc.cam.allOperations = _Coll(list(ops))
+    return doc
+
+
+class _Base(unittest.TestCase):
+    def setUp(self):
+        _Param.refuse = set()
+        _State.document, _State.selections = None, []
+        C = OptimizerCommand
+        C._ops, C._setups, C._last_apply, C._last_apply_doc = {}, {}, [], None
+
+    def read(self, doc, *ops):
+        _State.document, _State.selections = doc, list(ops)
+        r = OptimizerCommand.read_ops()
+        self.assertTrue(r['ok'], r)
+        return r
+
+    @staticmethod
+    def item(p, echo=True, **kw):
+        d = dict(id=p['id'], n=20000, vf=5000, **kw)
+        if echo:
+            d.update(doc=p['doc'], fp=p['fp'])
+        return d
+
+    @staticmethod
+    def speeds(op):
+        return (op.parameters.expr('tool_spindleSpeed'), op.parameters.expr('tool_feedCutting'))
+
+
+ORIGINAL = ('24000 rpm', '6278 mm/min')
+
+
+class OutOfRange(unittest.TestCase):
+    SRC = {'n': 'tool_spindleSpeed', 'vf': 'tool_feedCutting', 'ae': 'optimalLoad', 'ap': 'maximumStepdown'}
+
+    def test_plan_writes_refuses(self):
+        ok = {'n': 20000, 'vf': 5000}
+        ramp = {'n': 'rn', 'vf': 'rv', 'angle': 'ra'}
+        for bad in ({'n': 0.9}, {'vf': 0.9}, {'n': True}, {'vf': float('nan')}, {'vf': float('inf')}, {'n': -1},
+                    {'n': 200001}, {'vf': 100001}, {'ae': 1e-6}, {'ap': 1e-6}, {'ae': True}, {'rampN': 0.5},
+                    {'rampVf': 0.5}, {'rampVf': 100001}, {'rampN': 200001}, {'rampAngle': 1e-5}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                cam_mapping.plan_writes(self.SRC, dict(ok, **bad), 0.05, ramp_src=ramp)
+        cam_mapping.plan_writes(self.SRC, {'n': 200000, 'vf': 100000}, 0.05)
+
+    def test_preset_writes_refuses(self):
+        ok = {'n': 20000, 'vf': 5000}
+        for bad in ({'n': 0.9}, {'vf': True}, {'vf': 100001}, {'n': 200001}, {'ae': 1e-6}, {'ap': -1}, {'rampVf': 0.5},
+                    {'rampN': float('inf')}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                cam_mapping.preset_writes(dict(ok, **bad))
+        self.assertEqual(len(cam_mapping.preset_writes(dict(ok, ae=None))), 2)
 
 
 class WebCopy(unittest.TestCase):
