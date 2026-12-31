@@ -1143,6 +1143,59 @@ class OutOfRange(unittest.TestCase):
         self.assertEqual(len(cam_mapping.preset_writes(dict(ok, ae=None))), 2)
 
 
+class ProfileSafety(_Base):
+    def put(self, d, text, encoding='utf-8'):
+        with open(profiles.profiles_path(d), 'w', encoding=encoding) as f:
+            f.write(text)
+
+    def test_byte_order_mark(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.put(d, '{"version":1,"items":{"m":{"Fmax":40}}}', 'utf-8-sig')
+            self.assertEqual(profiles.load(d), {'m': {'Fmax': 40}})
+
+    def test_a_bad_file_is_kept_aside_and_never_overwritten(self):
+        with tempfile.TemporaryDirectory() as d:
+            profiles.take_notice()
+            for i, text in enumerate(('{nope', '[1]', '{"items": 3}'), 1):
+                self.put(d, text)
+                self.assertEqual(profiles.load(d), {})
+                with open(os.path.join(d, f'limit_profiles.bad-{i}.json')) as f:
+                    self.assertEqual(f.read(), text)
+                self.assertIn(f'limit_profiles.bad-{i}.json', profiles.take_notice())
+            self.put(d, '{broken')
+            profiles.save({'a': 1}, d)                                 # found bad at save time too
+            with open(os.path.join(d, 'limit_profiles.bad-4.json')) as f:
+                self.assertEqual(f.read(), '{broken')
+
+    def test_an_unreadable_file_is_not_overwritten(self):
+        with tempfile.TemporaryDirectory() as d:
+            profiles.save({'keep': {'Fmax': 1}}, d)
+            real = open
+
+            def locked(path, *a, **k):
+                if str(path).endswith('limit_profiles.json'):
+                    raise PermissionError('locked')
+                return real(path, *a, **k)
+            with mock.patch('builtins.open', side_effect=locked):
+                self.assertEqual(profiles.load(d), {})
+                with self.assertRaises(OSError):
+                    profiles.save({'__working': {}}, d)
+            with self.assertRaises(OSError):                           # the panel still holds nothing
+                profiles.save({'__working': {}}, d)
+            self.assertEqual(profiles.load(d), {'keep': {'Fmax': 1}})
+            profiles.save({'__working': {}}, d)
+
+    def test_no_nan_or_infinity(self):
+        with tempfile.TemporaryDirectory() as d:
+            profiles.save({'m': {'a': float('nan'), 'b': [float('inf'), 1]}}, d)
+            with open(profiles.profiles_path(d)) as f:
+                text = f.read()
+            self.assertNotIn('NaN', text)
+            self.assertNotIn('Infinity', text)
+            self.put(d, '{"items": {"a": NaN, "b": 1e999}}')
+            self.assertEqual(profiles.load(d), {'a': None, 'b': None})
+
+
 class DumpScript(_Base):
     def test_same_named_operations_get_their_own_files(self):
         path = os.path.join(ROOT, 'scripts', 'djr_dump_cam_params', 'djr_dump_cam_params.py')
