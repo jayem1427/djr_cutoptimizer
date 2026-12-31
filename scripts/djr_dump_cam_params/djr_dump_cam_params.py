@@ -54,6 +54,17 @@ def _fmt(rows):
     return "\n".join(lines)
 
 
+def _stem(used, *parts):
+    """A file name from the parts that no earlier operation of this dump got (case ignored, as
+    Windows does)."""
+    base = re.sub(r"[^\w.-]+", "_", "_".join(str(p) for p in parts if p))
+    stem, i = base, 2
+    while stem.lower() in used:
+        stem, i = f"{base}_{i}", i + 1
+    used.add(stem.lower())
+    return stem
+
+
 def _operations(cam, ui):
     picked = []
     sel = ui.activeSelections
@@ -89,7 +100,9 @@ def run(context):
         out = dlg.folder
 
         summary = {"fusionVersion": app.version, "document": doc.name, "operations": []}
+        used = set()
         for op in ops:
+            setup = _safe(lambda: op.parentSetup.name)
             name = _safe(lambda: op.name, "op")
             strategy = _safe(lambda: op.strategy)
             op_rows = _param_rows(op.parameters)
@@ -97,12 +110,12 @@ def run(context):
             tool_rows = _param_rows(tool.parameters) if tool is not None else []
             preset = _safe(lambda: op.toolPreset, None)
             preset_rows = _param_rows(preset.parameters) if preset is not None else []
-            entry = {"name": name, "strategy": strategy, "objectType": _safe(lambda: op.objectType),
+            entry = {"name": name, "setup": setup, "strategy": strategy, "objectType": _safe(lambda: op.objectType),
                      "operation": op_rows, "tool": tool_rows, "toolPreset": preset_rows}
             summary["operations"].append(entry)
-            stem = re.sub(r"[^\w.-]+", "_", f"{strategy}_{name}")
+            stem = _stem(used, strategy, setup, name)
             with open(os.path.join(out, stem + ".txt"), "w", encoding="utf-8") as f:
-                f.write(f"Operation: {name}\nStrategy: {strategy}\nFusion: {app.version}\n\n")
+                f.write(f"Setup: {setup}\nOperation: {name}\nStrategy: {strategy}\nFusion: {app.version}\n\n")
                 f.write(f"== operation.parameters ({len(op_rows)}) ==\n{_fmt(op_rows)}\n\n")
                 f.write(f"== operation.tool.parameters ({len(tool_rows)}) ==\n{_fmt(tool_rows) if tool_rows else '(no tool)'}\n\n")
                 if preset_rows:

@@ -1143,6 +1143,30 @@ class OutOfRange(unittest.TestCase):
         self.assertEqual(len(cam_mapping.preset_writes(dict(ok, ae=None))), 2)
 
 
+class DumpScript(_Base):
+    def test_same_named_operations_get_their_own_files(self):
+        path = os.path.join(ROOT, 'scripts', 'djr_dump_cam_params', 'djr_dump_cam_params.py')
+        spec = importlib.util.spec_from_file_location('djr_dump', path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        ops = [_fake_op(name='Finish') for _ in range(3)]
+        _fake_setup('Op1', ops[:1])
+        _fake_setup('op1', ops[1:2])
+        _fake_setup('Op2', ops[2:])
+        with tempfile.TemporaryDirectory() as out:
+            dlg = types.SimpleNamespace(title='', folder=out, showDialog=lambda: 0)
+            ui = types.SimpleNamespace(activeSelections=_Selections(), createFolderDialog=lambda: dlg,
+                                       messageBox=mock.Mock())
+            doc = _doc_with('A')
+            doc.cam.allOperations = _Coll(ops)
+            app = types.SimpleNamespace(userInterface=ui, activeDocument=doc, version='1')
+            core = types.SimpleNamespace(Application=types.SimpleNamespace(get=lambda: app),
+                                         DialogResults=types.SimpleNamespace(DialogOK=0))
+            mod.adsk = types.SimpleNamespace(core=core, cam=sys.modules['adsk.cam'])
+            mod.run(None)
+            self.assertEqual(len([f for f in os.listdir(out) if f.endswith('.txt')]), 3, ui.messageBox.call_args)
+
+
 class WebCopy(unittest.TestCase):
     def test_bundled_page_is_present(self):
         for f in sync_web.FILES:
