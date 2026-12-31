@@ -644,6 +644,7 @@ function renderProfiles(selected){
   $("ldel").disabled = !sel.value;
 }
 function saveWorking(){
+  pruneOverrides();
   profilesStore[WORKING] = { limits: storedLimits(), usePow: $("usePow").checked, helix: overrides, machine: machineChoice, machinePrev };
   persistProfiles();
 }
@@ -665,16 +666,59 @@ function materialFor(p){
   return MATERIALS[m] ? m : DEFAULT_MAT;
 }
 /* Flute count: from the tool library, unless one is typed on the card. */
+/* A typed count is stored as { z, lib }: it applies while the library still says lib (null: no
+   count). A plain number from an older version is believed only when the library has no count or
+   the tool's description states that number. */
+function libFlutes(p){ return p.tool && p.tool.z >= 1 ? p.tool.z : null; }
 function flutesFor(p){
-  const o = overrides["z:" + toolKey(p)];
-  if(isFinite(o) && o >= 1) return { z:o, src:"typed" };
-  return p.tool && p.tool.z >= 1 ? { z:p.tool.z, src:"library" } : { z:null, src:"missing" };
+  const key = "z:" + toolKey(p), o = overrides[key], lib = libFlutes(p);
+  if(o && typeof o === "object"){
+    if(o.z >= 1 && o.lib === lib) return { z:o.z, src:"typed", lib };
+  } else if(o !== undefined){
+    if(o >= 1 && (lib === null || (p.fluteMismatch && p.fluteMismatch.described === o))) return { z:o, src:"typed", lib };
+    delete overrides[key];
+  }
+  return lib !== null ? { z:lib, src:"library", lib } : { z:null, src:"missing", lib };
 }
+/* A typed count that isn't the library's: said on the card and in the verdict. */
+function typedFlutes(p){ const f = flutesFor(p); return f.src === "typed" && f.z !== f.lib ? f : null; }
 function toolOf(p, L){
   const { kc1, mc } = MATERIALS[materialFor(p)];
   return { D:p.tool.D, z:flutesFor(p).z || 2, helix:helixFor(p, L).helix, kc1, mc, rake:0, kappa:90, fluteLen:p.tool.fluteLen };
 }
-function geomOverride(p){ return overrides["geom:" + opKey(p)] || {}; }
+/* Pass and geometry overrides belong to one operation of one document: two documents can hold the
+   same setup, name and operation id. Keys without the separator are from older versions. */
+const DOC_SEP = "\u241E";
+const OV_MAX = 200;                    // stored pass and geometry overrides, newest kept
+function ovKey(p){ return (p.doc ?? "") + DOC_SEP + opKey(p); }
+const isOpKey = k => k.startsWith("geom:") || k.startsWith("pass:");
+function pruneOverrides(){
+  Object.keys(overrides).filter(k => isOpKey(k) && !k.includes(DOC_SEP)).forEach(k => delete overrides[k]);
+  const own = Object.keys(overrides).filter(isOpKey);        // insertion order: oldest first
+  own.slice(0, Math.max(0, own.length - OV_MAX)).forEach(k => delete overrides[k]);
+}
+/* A typed stepover, stepdown or hole stands in for the value Fusion held when it was typed
+   (`was`). When Fusion holds something else, the typed one is dropped. */
+const GEOM_KEYS = ["ae", "ap", "hole"];
+function fusionValue(p, k){ const v = k === "hole" ? (p.bore || {}).hole : (p.op || {})[k]; return v ?? null; }
+function geomOverride(p){
+  const key = "geom:" + ovKey(p), o = overrides[key];
+  if(!o) return {};
+  GEOM_KEYS.forEach(k => {
+    if(o[k] === undefined) return;
+    const now = fusionValue(p, k), was = o.was && o.was[k];
+    const same = was !== undefined && (was === now || (was !== null && now !== null && Math.abs(was - now) <= 1e-6));
+    if(!same){ delete o[k]; if(o.was) delete o.was[k]; }
+  });
+  if(!GEOM_KEYS.some(k => o[k] !== undefined)){ delete overrides[key]; return {}; }
+  return o;
+}
+function setGeom(p, k, v){
+  const key = "geom:" + ovKey(p), o = Object.assign({}, geomOverride(p)), was = Object.assign({}, o.was);
+  delete overrides[key];                                  // re-added below, so it counts as newest
+  if(v === undefined){ delete o[k]; delete was[k]; } else { o[k] = v; was[k] = fusionValue(p, k); }
+  if(GEOM_KEYS.some(x => o[x] !== undefined)) overrides[key] = Object.assign(o, { was });
+}
 
 /* ---------- pass type: rough, wall finish, floor finish ----------
    A finish pass keeps its engagement fixed (only rpm and feed are optimized) and, on Apply,
@@ -690,10 +734,11 @@ function defaultPass(p){
   if(/finish|\bfin\b/.test(n)) return p.kind === "pocket" || p.kind === "face" ? "floor" : "wall";
   return p.kind === "contour" ? "wall" : "rough";
 }
-function passFor(p){ const o = overrides["pass:" + opKey(p)]; return p.kind !== "bore" && PASS_LABEL[o] ? o : defaultPass(p); }
+function passFor(p){ const o = overrides["pass:" + ovKey(p)]; return p.kind !== "bore" && PASS_LABEL[o] ? o : defaultPass(p); }
 function isFinish(p){ return passFor(p) !== "rough"; }
 function setPass(p, v){
-  if(v === defaultPass(p)) delete overrides["pass:" + opKey(p)]; else overrides["pass:" + opKey(p)] = v;
+  delete overrides["pass:" + ovKey(p)];
+  if(v !== defaultPass(p)) overrides["pass:" + ovKey(p)] = v;
   saveWorking(); results = {};                // a rough op's stock feeds the finish ops' engagement
   applyKeepDefaults(); renderCard(); schedule();
 }
@@ -1012,11 +1057,18 @@ function readable(){ return ops.filter(p => p.ok); }
    programmed for full flute depth; a contour's or slot's stepover is set by the part. */
 const KEEP_DEFAULT = { adaptive:{ ae:false, ap:true }, face:{ ae:false, ap:true }, pocket:{ ae:false, ap:false },
   contour:{ ae:true, ap:false }, slot:{ ae:true, ap:false } };
+/* The defaults go on only when the operation shown (or its pass) changes: a reread or reselect of
+   the same one keeps what the user ticked. keepBulk is the selection the bulk view was set for. */
+let keepShown = null, keepSaved = null, keepBulk = null;
 function applyKeepDefaults(){
   if(mode !== "one") return;
   const p = ops[idx], d = (p && p.ok && KEEP_DEFAULT[p.kind]) || { ae:false, ap:false };
-  const fin = !!(p && p.ok && isFinish(p));
-  $("keepAe").checked = fin || d.ae; $("keepAp").checked = fin || d.ap;
+  const fin = !!(p && p.ok && isFinish(p)), key = p && p.ok ? ovKey(p) + (fin ? " finish" : "") : "";
+  if(key !== keepShown){
+    const back = keepSaved && keepSaved.key === key ? keepSaved : null;      // back from All selected
+    $("keepAe").checked = fin || (back ? back.ae : d.ae); $("keepAp").checked = fin || (back ? back.ap : d.ap);
+    keepShown = key; keepSaved = null;
+  }
   const bore = !!(p && p.kind === "bore");          // a bore has no stepover or stepdown to keep
   $("keepAe").disabled = fin || bore || !!(p && p.kind === "slot"); $("keepAp").disabled = fin || bore;
 }
@@ -1085,36 +1137,21 @@ function loadOps(r, keepPlace){
   }
   const prevKey = keepPlace && ops[idx] ? opKey(ops[idx]) : null;
   ops = r.ops || []; ++runToken; results = {}; materialChoice = null;
-  disarm(); adoptLegacyKeys();
+  disarm();
   const j = prevKey ? ops.findIndex(p => opKey(p) === prevKey) : -1;
   idx = j >= 0 ? j : Math.max(0, ops.findIndex(p => p.ok));
-  setMsg(r.note || "", "info");
   const many = ops.length > 1;
+  setMsg(r.note || "", "info");
+  dropTyped();
   $("tabAll").disabled = !many;
   $("tabAll").textContent = many ? `All selected (${ops.length})` : "All selected";
   if(!many && mode === "all") setMode("one");
   // bulk defaults to feeds & speeds only; one op defaults to free geometry
-  if(many && mode === "all"){ $("keepAe").checked = true; $("keepAp").checked = true; }
+  if(many && mode === "all") keepForBulk();
   syncMaterial();
   applyKeepDefaults();
   renderCard();
   schedule();
-}
-
-/* Operation ids used to be setup + name. Move a pass or geometry override stored under that key
-   to the operation's id, when only one operation here answers to the name. */
-function adoptLegacyKeys(){
-  let moved = false;
-  ops.forEach(p => {
-    const old = `${p.setup}␟${p.operation}`, k = opKey(p);
-    if(k === old || ops.filter(q => q.setup === p.setup && q.operation === p.operation).length !== 1) return;
-    ["pass:", "geom:"].forEach(pre => {
-      if(overrides[pre + old] === undefined) return;
-      if(overrides[pre + k] === undefined) overrides[pre + k] = overrides[pre + old];
-      delete overrides[pre + old]; moved = true;
-    });
-  });
-  if(moved) saveWorking();
 }
 
 function syncMaterial(){
@@ -1163,37 +1200,65 @@ function renderCard(){
   if(!p.ok){ $("opmeta").innerHTML = `${esc(p.strategyLabel || p.strategy)} · Setup <b>${esc(p.setup)}</b> · <span class="assumed">${esc(p.reason)}</span>`; return; }
   const L = readLimits(), h = helixFor(p, L), so = stickoutFor(p), fl = flutesFor(p);
   const fm = fluteMismatch(p);
-  const flWarn = fl.src === "missing" ? ' <span class="warn">not in library: enter it</span>'
-    : fm ? ` <span class="warn" id="flchip" title="The tool library says ${fm.stored} flute${fm.stored === 1 ? "" : "s"}, the description says ${fm.described}. The library count is used. If it is wrong, type the real count here and fix the tool in the library.">⚠ description says ${fm.described}</span>` : "";
+  const tz = typedFlutes(p);
+  const flWarn = (tz ? ` <span class="warn" id="fltyped">typed, ${tz.lib === null ? "library has none" : `library says ${tz.lib}`}</span>` : "") +
+    (fl.src === "missing" ? ' <span class="warn">not in library: enter it</span>'
+    : fm ? ` <span class="warn" id="flchip" title="The tool library says ${fm.stored} flute${fm.stored === 1 ? "" : "s"}, the description says ${fm.described}. The library count is used. If it is wrong, type the real count here and fix the tool in the library.">⚠ description says ${fm.described}</span>` : "");
+  /* Don't rebuild a field while it is being typed in for this same operation. */
+  const at = document.activeElement;
+  if(at && $("opmeta").contains(at) && at.dataset.owner === ownerKey()) return;
+  $("opmeta").querySelectorAll("input").forEach(el => el.dataset.discard = "1");
   $("opmeta").innerHTML =
     `<span>${esc(p.strategyLabel || p.strategy)}</span>` +
     `<span><b>Ø${g(p.tool.D,3)}</b> mm${p.tool.fluteLen ? ` · ${g(p.tool.fluteLen,3)} long` : ""}</span>` +
     `<span>flutes <input id="zin" class="num" value="${fl.z ?? ""}" inputmode="numeric" aria-label="Number of flutes">${flWarn}</span>` +
-    `<span>helix <input id="helix" class="num" value="${h.helix}" inputmode="decimal" aria-label="Helix angle">°${h.assumed ? ' <span class="assumed" title="This tool has no helix angle in Fusion">assumed</span>' : ""}</span>` +
-    `<span>stickout <input id="so" class="num" value="${+g(so.so,3).replace(/,/g,"")}" inputmode="decimal" aria-label="Tool stickout">mm${so.assumed ? ' <span class="assumed" title="Not read from the tool: assumed 1.25 × flute length">assumed</span>' : ""}</span>` +
-    (p.kind === "bore" ? (() => { const bg = boreGeom(p); return `<span title="The hole diameter Fusion reports for the selected hole (Hole Top Diameter). Type another to override it for this operation.">hole Ø <input id="holein" class="num" value="${bg.holeIn > 0 ? +g(bg.holeIn,4).replace(/,/g,"") : ""}" inputmode="decimal" aria-label="Hole diameter">mm${bg.typed ? ' <span class="assumed">typed</span>' : !(p.bore.hole > 0) ? ' <span class="warn">not read: enter it</span>' : ""}</span>`; })() : "") +
+    `<span>helix <input id="helix" class="num" value="${plain(h.helix)}" inputmode="decimal" aria-label="Helix angle">°${h.assumed ? ` <span class="assumed" title="${h.note ? esc(h.note[0].toUpperCase() + h.note.slice(1)) : "This tool has no helix angle in Fusion"}">assumed</span>` : ""}</span>` +
+    `<span>stickout <input id="so" class="num" value="${plain(so.so, 3)}" inputmode="decimal" aria-label="Tool stickout">mm${so.assumed ? ' <span class="assumed" title="Not read from the tool: assumed 1.25 × flute length">assumed</span>' : ""}</span>` +
+    (p.kind === "bore" ? (() => { const bg = boreGeom(p); return `<span title="The hole diameter Fusion reports for the selected hole (Hole Top Diameter). Type another to override it for this operation.">hole Ø <input id="holein" class="num" value="${bg.holeIn > 0 ? plain(bg.holeIn, 4) : ""}" inputmode="decimal" aria-label="Hole diameter">mm${bg.typed ? ' <span class="assumed">typed</span>' : !(p.bore.hole > 0) ? ' <span class="warn">not read: enter it</span>' : ""}</span>`; })() : "") +
     `<span>Setup <b>${esc(p.setup)}</b></span>` +
     (p.preset ? `<span title="The tool preset this operation uses">preset <b>${esc(p.preset)}</b></span>` : "") +
     (p.toolDesc ? `<span title="${esc(p.toolDesc)}">${esc(p.toolDesc.length > 28 ? p.toolDesc.slice(0,27) + "…" : p.toolDesc)}</span>` : "");
-  $("helix").addEventListener("change", e => {
-    const v = parseFloat(e.target.value);
-    if(isFinite(v) && v >= 0) overrides[toolKey(p)] = v; else delete overrides[toolKey(p)];
-    saveWorking(); results = {}; renderCard(); schedule();
+  cardField("helix", "Helix angle", v => helixOk(v), `0 to ${HELIX_MAX}`, v => {
+    delete overrides[toolKey(p)]; if(v !== undefined) overrides[toolKey(p)] = v;
   });
-  $("zin").addEventListener("change", e => {
-    const v = Math.round(parseFloat(e.target.value));
-    if(isFinite(v) && v >= 1 && v <= 16 && v !== p.tool.z) overrides["z:" + toolKey(p)] = v; else delete overrides["z:" + toolKey(p)];
-    saveWorking(); results = {}; renderCard(); schedule();
+  cardField("zin", "Flutes", v => Number.isInteger(v) && v >= 1 && v <= 16, "1 to 16", v => {
+    delete overrides["z:" + toolKey(p)]; if(v !== undefined && v !== p.tool.z) overrides["z:" + toolKey(p)] = { z:v, lib: libFlutes(p) };
   });
-  if($("holein")) $("holein").addEventListener("change", e => {
-    const o = overrides["geom:" + opKey(p)] || (overrides["geom:" + opKey(p)] = {}), v = parseFloat(e.target.value);
-    o.hole = isFinite(v) && v > 0 && !(p.bore.hole > 0 && Math.abs(v - p.bore.hole) < 1e-6) ? v : undefined;
-    saveWorking(); delete results[opKey(p)]; renderCard(); schedule();
+  cardField("holein", "Hole diameter", v => v > 0, "", v => {
+    setGeom(p, "hole", v !== undefined && !(p.bore.hole > 0 && Math.abs(v - p.bore.hole) < 1e-6) ? v : undefined);
   });
-  $("so").addEventListener("change", e => {
-    const v = parseFloat(e.target.value);
-    if(isFinite(v) && v > 0) overrides["so:" + toolKey(p)] = v; else delete overrides["so:" + toolKey(p)];
-    saveWorking(); results = {}; renderCard(); schedule();
+  cardField("so", "Stickout", v => v > 0, "", v => {
+    delete overrides["so:" + toolKey(p)]; if(v !== undefined) overrides["so:" + toolKey(p)] = v;
+  });
+}
+/* ---------- card fields ----------
+   What is typed belongs to the operation shown when typing began. */
+const CARD_FIELDS = ["c_ae","c_ap","so","helix","zin","holein"];
+function ownerKey(){ const p = ops[idx]; return p ? ovKey(p) : ""; }
+/* true when a change event may be stored; false when the field was thrown away. */
+function ownEntry(el){
+  const o = el.dataset.owner; delete el.dataset.owner;
+  return !el.dataset.discard && (!o || o === ownerKey());
+}
+function cardField(id, what, ok, hint, store){
+  const el = $(id); if(!el) return;
+  el.addEventListener("change", () => {
+    if(!ownEntry(el)) return;
+    const v = parseNum(el.value);
+    if(v !== undefined && !ok(v)){ const text = el.value; el.value = el.defaultValue; badEntry(what, text, el.value, hint); return; }
+    goodEntry(); store(v); saveWorking(); results = {}; renderCard(); schedule();
+  });
+}
+/* The selection changed under a half-typed value: throw it away and leave the field, so the next
+   keystrokes don't land in the new operation's value. */
+function dropTyped(){
+  CARD_FIELDS.forEach(id => {
+    const el = $(id); if(!el || !el.dataset.owner || el.dataset.owner === ownerKey()) return;
+    el.dataset.discard = "1";
+    const typing = document.activeElement === el;
+    el.blur(); delete el.dataset.owner; delete el.dataset.discard;
+    if(id !== "c_ae" && id !== "c_ap") el.dataset.discard = "1";          // the card is rebuilt next
+    if(typing) setMsg("The selection changed while you were typing, so the value was discarded.", "info");
   });
 }
 
@@ -1237,8 +1302,8 @@ function renderOne(){
   ["c_ae","c_ap"].forEach(i => { const slot = i === "c_ae" && p.kind === "slot"; $(i).readOnly = bore || slot;
     $(i).title = bore ? "A bore from solid cuts full width; its depth per turn is the helix pitch, set by the hole and the angle." : slot ? "A slot is as wide as the tool." : ""; });
   if(bore){ const bg = boreGeom(p); geo.ae = p.tool.D; geo.ap = bg.dia > 0 ? RampPlan.pitch(bg.dia, bg.angle) : NaN; }
-  if(document.activeElement !== $("c_ae")) $("c_ae").value = geo.ae > 0 ? +g(geo.ae, 4).replace(/,/g,"") : "";
-  if(document.activeElement !== $("c_ap")) $("c_ap").value = geo.ap > 0 ? +g(geo.ap, 4).replace(/,/g,"") : "";
+  ["ae","ap"].forEach(k => { const el = $("c_" + k);
+    if(document.activeElement !== el || !el.dataset.owner){ el.value = geo[k] > 0 ? plain(geo[k], 4) : ""; el.dataset.v = el.value; } });
   const R = results[opKey(p)] || {}, cur = R.cur, opt = R.opt;
   if(cur){
     setCell("c_n", f(cur.n,0)); setCell("c_vf", f(cur.vf,0)); setCell("c_fz", cur.fz, 3); if(isFinite(cur.hex)) setCell("c_hex", cur.hex, 3);
@@ -1800,13 +1865,19 @@ function run(){
 }
 function invalidate(){ ++runToken; results = {}; schedule(); }
 
+function keepForBulk(){
+  const key = ops.map(ovKey).join("\n");
+  if(key !== keepBulk){ $("keepAe").checked = true; $("keepAp").checked = true; keepBulk = key; }
+}
 function setMode(m){
+  if(m === "all" && mode === "one" && keepShown !== null) keepSaved = { key:keepShown, ae:$("keepAe").checked, ap:$("keepAp").checked };
+  if(m === "all"){ keepShown = null; keepBulk = null; }
   mode = m;
   $("tabOne").setAttribute("aria-selected", String(m === "one"));
   $("tabAll").setAttribute("aria-selected", String(m === "all"));
   $("oneView").classList.toggle("hidden", m !== "one");
   $("allView").classList.toggle("hidden", m !== "all");
-  if(m === "all"){ $("keepAe").checked = true; $("keepAp").checked = true; $("keepAe").disabled = false; $("keepAp").disabled = false; }
+  if(m === "all"){ keepForBulk(); $("keepAe").disabled = false; $("keepAp").disabled = false; }
   else applyKeepDefaults();
   results = {}; renderCard(); schedule();
 }
@@ -1834,12 +1905,17 @@ function init(){
   $("usePow").addEventListener("change", () => { saveWorking(); invalidate(); });
   ["keepAe","keepAp"].forEach(k => $(k).addEventListener("change", invalidate));
   ["c_ae","c_ap"].forEach(k => $(k).addEventListener("change", e => {
-    const p = ops[idx]; if(!p || !p.ok) return;
-    const o = overrides["geom:" + opKey(p)] || (overrides["geom:" + opKey(p)] = {});
-    const v = parseFloat(e.target.value); o[k === "c_ae" ? "ae" : "ap"] = isFinite(v) && v > 0 ? v : undefined;
+    const el = e.target, p = ops[idx];
+    if(!ownEntry(el) || !p || !p.ok) return;
+    const v = parseNum(el.value);
+    if(v !== undefined && !(v > 0)){ const text = el.value; el.value = el.dataset.v || ""; badEntry(k === "c_ae" ? "Stepover" : "Stepdown", text, el.value); return; }
+    goodEntry(); if(v !== undefined) el.value = plain(v);
+    setGeom(p, k === "c_ae" ? "ae" : "ap", v);
     saveWorking();                              // remembered per operation, like helix and stickout
     delete results[opKey(p)]; schedule();
   }));
+  document.addEventListener("input", e => { const t = e.target; if(CARD_FIELDS.includes(t.id) && !t.dataset.owner) t.dataset.owner = ownerKey(); });
+  document.addEventListener("focusout", e => { const t = e.target; if(CARD_FIELDS.includes(t.id)) delete t.dataset.owner; });
   ms.addEventListener("change", () => {
     materialChoice = ms.value; invalidate();
     if(FUSION && readable().length) confirmMaterial();
@@ -1903,7 +1979,7 @@ function start(){
   loadProfiles().then(items => {
     profilesStore = items || {};
     const w = profilesStore[WORKING];
-    if(w){ writeLimits(Object.assign({}, w.limits, { usePow: w.usePow })); overrides = Object.assign({}, w.helix || {}); machineChoice = MACHINES[w.machine] ? w.machine : ""; machinePrev = machineChoice && w.machinePrev || null; }
+    if(w){ writeLimits(Object.assign({}, w.limits, { usePow: w.usePow })); overrides = Object.assign({}, w.helix || {}); pruneOverrides(); machineChoice = MACHINES[w.machine] ? w.machine : ""; machinePrev = machineChoice && w.machinePrev || null; }
     renderProfiles();
     moreSummary();
     if(FUSION) send("readOps", {}).then(loadOps, () => setMsg("Couldn’t reach Fusion."));
