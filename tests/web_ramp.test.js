@@ -133,6 +133,37 @@ test("end teeth cut tool area over swept area of the metal, at any angle", () =>
   assert.ok(Number.isNaN(R.endShare(0, 5)));
 });
 
+// Logged helixes, 1/4" 3-flute in 6061 at 12,228 rpm, cutting run less the same move in air
+// (22 Dec 2026; the third, 28 Dec, less the air part of its own ramp). side and push from the axis torques at
+// 7.18 N per %, about 20 N of noise. watts from the spindle amps with a rough motor model: the low
+// and high ends of how much of the 1.72 A idle is friction.
+const LOGGED = [
+  { name: "D10 counterbore", dia: 3.65, pitch: 1.0, vf: 1855, side: [29, 45], push: [50, 55], watts: [370, 443] },
+  { name: "recess entry", dia: 6.25, pitch: 1.75, vf: 1855, side: null, push: [38, 45], watts: [559, 600] },
+  { name: "gentle entry", dia: 6.25, pitch: 0.528, vf: 1205, side: null, push: [10, 25], watts: [74, 162] },
+];
+test("end teeth: power and push against the logged helixes, closer than the side teeth alone", () => {
+  const D = 6.35, z = 3, n = 12228, kc1 = 480, mc = 0.25;
+  for (const c of LOGGED) {
+    const angle = Math.atan(c.pitch / (Math.PI * c.dia)) * 180 / Math.PI, fz = R.rampFz(c.vf, n, z);
+    const kc = kc1 * Math.pow(fz * 2 / Math.PI, -mc), slot = D * c.pitch * c.vf * kc / 60000;
+    const W = slot * R.loadFactor(D, c.dia, angle, mc), mid = (c.watts[0] + c.watts[1]) / 2;
+    assert.ok(Math.abs(mid - W) < Math.abs(mid - slot), `${c.name}: ${W} W is nearer ${mid} than ${slot}`);
+    assert.ok(mid / W > 0.95 && mid / W < 1.5, `${c.name}: measured ${mid} W, model ${W} W`);
+    const push = R.endPush(D, z, R.endChip(fz, angle), kc1, mc);
+    assert.ok(push > c.push[0] - 10 && push < c.push[1] + 10, `${c.name}: push ${push} N`);
+    // the end teeth's side forces cancel, so the side teeth alone give the mean side force
+    if (c.side) { const s = kc * c.pitch * fz * z / 4; assert.ok(s > c.side[0] && s < c.side[1], `${c.name}: side ${s} N`); }
+  }
+});
+test("loadFactor: independent of feed, 1 with no thin-chip cost and a post, NaN when it can't be known", () => {
+  near(R.loadFactor(6.35, 6.03, 1.5, 0.25), 1.32, 0.01, "default ramp helix");
+  near(R.loadFactor(6.35, 15, 2, 0), 1, 1e-9, "trench: the slot is all the metal");
+  assert.ok(R.loadFactor(6.35, 6.03, 1, 0.25) > R.loadFactor(6.35, 6.03, 3, 0.25), "shallower costs more per mm³");
+  for (const a of [[0, 6, 2, .25], [6, 0, 2, .25], [6, 6, 0, .25], [6, 6, 2, NaN]]) assert.ok(Number.isNaN(R.loadFactor(...a)));
+  assert.ok(Number.isNaN(R.endPush(6, 3, 0, 480, 0.25)));
+});
+
 // Both welded ramps on the 100 W motor mount ran a Ø15 helix with a 1/4" 3-flute at 24,000 rpm:
 // 2° at 1537 mm/min (17 Dec) and 3° at 2392 mm/min (21 Dec, the tool snapped).
 test("end-tooth chip of the two welded ramps and the tool makers' ramps", () => {
