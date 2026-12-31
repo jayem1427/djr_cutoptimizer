@@ -1542,6 +1542,17 @@ class SecondReview(_Base):
         self.assertIn('changed in Fusion', r['results'][0]['reason'])
         self.assertEqual(self.speeds(op), ORIGINAL)
 
+    def test_material_reaches_setups_that_share_a_name(self):
+        a, b = _fake_op(name='A'), _fake_op(name='B')
+        doc = _cam_doc('D')
+        sa, sb = _fake_setup('Setup1', [a]), _fake_setup('Setup1', [b])
+        doc.cam.allOperations = _Coll([a, b])
+        self.read(doc, a, b)
+        r = OptimizerCommand.set_material('Plastic', ['Setup1'])
+        self.assertTrue(r['ok'], r)
+        for s in (sa, sb):
+            self.assertEqual(s.attributes.store, {('djr_cutcalc', 'material'): 'Plastic'})
+
 
 if __name__ == '__main__':
     unittest.main()

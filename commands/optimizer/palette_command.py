@@ -138,7 +138,7 @@ class OptimizerCommand:
     _local_handlers = []
     _palette_handlers = []
     _selection_handler = None
-    _setups: dict = {}            # setup name -> setup, from the last read (for setMaterial)
+    _setups: dict = {}            # setup name -> setups of that name in the last read (for setMaterial)
     _ops: dict = {}               # op id -> (operation, document key), for apply
     _fps: dict = {}               # op id -> fingerprint, from the last read
     _read_doc = None              # document key of the last read
@@ -336,7 +336,10 @@ class OptimizerCommand:
         setup = _safe(lambda: op.parentSetup)
         setup_name = _safe(lambda: setup.name, '') or ''
         if setup is not None:
-            cls._setups[setup_name] = setup
+            # Names needn't be unique: keep every setup that was read under this one.
+            same = cls._setups.setdefault(setup_name, [])
+            if not any(_same_object(s, setup) for s in same):
+                same.append(setup)
         op_id = _op_id(op)
         tool = _safe(lambda: op.tool)
         doc = _doc_key(_active_document())
@@ -421,7 +424,7 @@ class OptimizerCommand:
             return {'ok': False, 'reason': OTHER_DOCUMENT}
         if any(n not in cls._setups for n in names):
             return {'ok': False, 'reason': 'No setup to store the material on. Select the operations again.'}
-        targets = [cls._setups[n] for n in names]
+        targets = [s for n in dict.fromkeys(names) for s in cls._setups[n]]
         try:
             for s in targets:
                 s.attributes.add(config.ATTR_GROUP, config.ATTR_MATERIAL, material)
