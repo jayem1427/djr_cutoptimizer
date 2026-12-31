@@ -1,5 +1,34 @@
 # Changelog
 
+## v0.16.0 — 2026-12-31
+
+A safety release, plus three small additions. With valid inputs the numbers are the same as v0.15.0, apart from rare cases where the best cut failed its final check and the next best one is now used. **Checked by tests, headless Chrome and about 37,000 random panel steps against a simulated Fusion, not yet in real Fusion.**
+
+### Fixed: Apply ([#25](https://github.com/jayem1427/djr_cutoptimizer/issues/25))
+- Apply, Revert and Save preset refuse to write to another document, or to an operation whose tool, stepover, stepdown or other inputs changed after the panel read it. Reread and apply again.
+- One operation that can't be written no longer stops the rest. A failed regeneration and a failed Revert are reported, and Revert can be tried again.
+- A preset that Fusion doesn't keep is no longer reported as saved.
+- Contours cut with a chamfer mill, spot drill, thread mill or similar are refused: the model only covers end mills.
+- A second click within half a second of arming Apply no longer confirms it.
+- In bulk, Apply waits until every row is worked out.
+
+### Fixed: the panel ([#26](https://github.com/jayem1427/djr_cutoptimizer/issues/26), [#27](https://github.com/jayem1427/djr_cutoptimizer/issues/27))
+- Typed stepovers, stepdowns and pass types belong to one operation of one document, and are dropped when Fusion's own value changes. **Ones typed in older versions are forgotten once.**
+- A typed flute count that differs from the library is shown on the card and in the verdict.
+- Something that isn't a number is refused with a message and the old value stays. Before, it could count as "no limit". `24,000` and `0,05` are both read correctly.
+- A limit left blank stays blank after a restart. A blank efficiency means 0.8, not 1.
+- A stepover wider than the tool is never written, and a stepdown past the flutes is flagged.
+
+### Fixed: the model (optimizer 1.3.0, shared with cutcalculator)
+- Impossible inputs give a clear refusal instead of numbers. The "a stepdown of X mm works" hint is checked before it is shown.
+
+### New
+- **Kept vs free** ([#24](https://github.com/jayem1427/djr_cutoptimizer/issues/24)): the verdict says which of stepover and stepdown were kept, and what the cut would be with them free when that is at least 10% faster. The bulk list shows the gap, biggest first.
+- **Real depth** on adaptive and pocket cards, for stock shallower than the stepdown. It is used for the maths only; Fusion's stepdown isn't changed.
+- **Force calibration** ([#23](https://github.com/jayem1427/djr_cutoptimizer/issues/23)): measured load ÷ the panel's force, 1 when blank.
+- **Ramp at cutting speed** ([#22](https://github.com/jayem1427/djr_cutoptimizer/issues/22)), off by default: ramps and bores run at the cutting speed when every other helix rule still passes.
+- When deflection limits the cut and the stickout is assumed, the verdict asks for the real stickout.
+
 ## v0.15.0 — 2026-12-22
 
 **Open Ø is removed from bores.** Every bore is worked out as cut from solid. Other results are the same as v0.14.0.
