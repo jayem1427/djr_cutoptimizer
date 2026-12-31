@@ -1096,6 +1096,11 @@ function runoutHint(p, L){
   const M = MACHINES[machineChoice], preset = M && Math.abs(L.tir - M.tir) < 1e-9;
   return `<b>Tool runout</b> ${g(L.tir,2)} mm is a lot for this tool’s ${g(hex,2)} mm max chip${preset ? ` (the ${esc(machineChoice)} preset’s estimate)` : ""}. Measure it, or clear the field.`;
 }
+/* A stepdown past the flutes (2% allowed), which only a kept, typed or finish depth can be. */
+function tooDeep(p, ap){
+  const fl = p.tool && p.tool.fluteLen;
+  return fl > 0 && ap > fl * 1.02 ? `Stepdown ${g(ap,3)} mm is deeper than the ${g(fl,3)} mm flutes: the shank will rub.` : "";
+}
 /* A short verdict line whose reason shows on hover. */
 function tip(short, why){ return `<span title="${esc(why)}">${short}</span>`; }
 const WHY_THIN = "Thin chips rub instead of cutting: they heat aluminium and weld it to the flutes.";
@@ -1364,6 +1369,7 @@ function renderOne(){
       act.push(`Chip at its ${g(fl.hexMin,2)} mm roughing floor.${deeper}`);
     const fm = fluteMismatch(p);
     if(fm) act.push(`Flutes: library says ${fm.stored}, description says ${fm.described}. Using ${flutesFor(p).z}; set it on the card.`);
+    if(!bore && tooDeep(p, b.ap)) act.push(tooDeep(p, b.ap));
     const ob = opt.bore;
     if(ob){
       const gm = ob.gm;
@@ -1412,13 +1418,17 @@ function renderOne(){
       assumed.push(tip("Centre-cutting tool, sharp edge, air or mist on the ramp", "The helix runs just under the tool, so the end teeth cut to the centre. The end teeth take a very thin chip; a worn edge or a TiAlN/AlTiN coating welds aluminium sooner. Nothing here replaces air or mist reaching the cut."));
     } else if(rp && rp.skip) act.push(tip(`<b>Ramp left as it is:</b> ${esc(rp.skip)}.`, "No helix fits every limit, so the ramp keeps its helix, angle and chip. Raise the limit named, use a smaller tool, or predrill the entry."));
     const hx = helixFor(p, L);
-    if(hx.assumed) assumed.push(tip(`Helix ${g(hx.helix,3)}°`, "It moves the force peak and the force rise. Enter the real angle on the card."));
+    if(hx.assumed) assumed.push(tip(`Helix ${g(hx.helix,3)}°${hx.note ? ` (${esc(hx.note)})` : ""}`, "It moves the force peak and the force rise. Enter the real angle on the card."));
     if(stickoutFor(p).assumed && dl) assumed.push(tip(`Stickout ${g(stickoutFor(p).so,3)} mm`, "It sets the deflection. Enter the real one on the card."));
     if(!MATERIALS[p.material]) assumed.push(`Material ${esc(materialFor(p))} (not saved on the setup)`);
-    $("verdict").innerHTML = verdictHtml(`${opt.bore ? "Lightest cut that still makes a chip." : `Limited by <b>${esc(b.bindLabel)}</b>.`}${gainTxt}`, notes, [["Act on this", act, "act"], [bore ? "Bore" : "Ramp", rampL], ["Assumed", assumed.length ? [assumed.join(" · ") + ". Set on the card."] : []]]);
+    const also = [], tz = typedFlutes(p);
+    if(tz) also.push(`Flutes: ${tz.z} typed, ${tz.lib === null ? "library has none" : `library says ${tz.lib}`}`);
+    if(!(L.Fmax > 0)) also.push("No force limit set");
+    $("verdict").innerHTML = verdictHtml(`${opt.bore ? "Lightest cut that still makes a chip." : `Limited by <b>${esc(b.bindLabel)}</b>.`}${gainTxt}`, notes, [["Act on this", act, "act"], [bore ? "Bore" : "Ramp", rampL], ["Assumed", (assumed.length ? [assumed.join(" · ") + ". Set on the card."] : []).concat(also)]]);
   } else if(opt){
-    const rh = runoutHint(p, L);
-    $("verdict").innerHTML = (opt.plain ? esc(opt.reason) : failHtml(p, opt, L)) + (rh ? `<div class="vg act"><div class="vl">Check this first</div><div class="vi">${rh}</div></div>` : "");
+    const rh = runoutHint(p, L), deep = p.kind !== "bore" && keeps(p).ap ? tooDeep(p, currentGeom(p).ap) : "";
+    $("verdict").innerHTML = (opt.plain ? esc(opt.reason) : failHtml(p, opt, L)) + (rh ? `<div class="vg act"><div class="vl">Check this first</div><div class="vi">${rh}</div></div>` : "") +
+      (deep ? `<div class="vg act"><div class="vl">Act on this</div><div class="vi">${deep}</div></div>` : "");
   }
   drawCurve(cur, opt && opt.ok ? opt.best : null, L);
 }
@@ -1525,13 +1535,15 @@ function heldRamp(p, b){
 function applyItem(p, o){
   o = o || {};
   const b = results[opKey(p)].opt.best, ps = passFor(p), it = { id:opKey(p), n:b.n, vf:b.vf, pass:ps };
+  if(p.doc !== undefined) it.doc = p.doc;           // Python refuses a write to another document or a changed op
+  if(p.fp !== undefined) it.fp = p.fp;
   let rp = results[opKey(p)].ramp;
   const hp = rp && rp.helix ? rp.helix : helixPlan(p);
   if(hp && o.helix === false){ try{ rp = rampCut(p, readLimits(), b, true); }catch(e){ rp = null; } }
   else if(hp && ps === "rough" && rp && rp.vf > 0){ if(hp.dia !== null) it.rampDia = hp.dia; if(hp.minDia !== null) it.rampMinDia = hp.minDia; }
   if(ps === "rough" && rp && rp.vf > 0){ it.rampVf = rp.vf; if(p.rampSrc && p.rampSrc.n) it.rampN = rp.n;
     if(rp.angleChanged && p.rampSrc && p.rampSrc.angle) it.rampAngle = rp.angle; }
-  else if(ps === "rough" && p.kind !== "bore"){ const h = heldRamp(p, b); if(h.rampN) it.rampN = h.rampN; if(h.rampVf) it.rampVf = h.rampVf; }
+  else if(p.kind !== "bore"){ const h = heldRamp(p, b); if(h.rampN) it.rampN = h.rampN; if(h.rampVf) it.rampVf = h.rampVf; }
   if(p.kind === "bore"){
     const ob = results[opKey(p)].opt.bore;
     if(ob && ob.angleChanged && ob.canAngle) it.boreAngle = ob.nominal;
@@ -1592,6 +1604,11 @@ function confirmHtml(){
       const ex = p.linked && p.linked[name];
       if(ex) lines.push(`<div class="ln w">${esc(label[0].toUpperCase() + label.slice(1))} is linked to <b>${esc(ex.length > 60 ? ex.slice(0, 59) + "…" : ex)}</b> and will become a fixed number.</div>`);
     });
+    const rm = results[k] && results[k].ramp, modelled = passFor(p) === "rough" && rm && rm.vf > 0;
+    if(p.kind !== "bore" && !modelled && !(passFor(p) === "rough" && helixPlan(p))){
+      if(it.rampN !== undefined) lines.push(`<div class="ln">Ramp spindle speed held at ${f(Math.floor(it.rampN), 0)} rpm, so the ramp keeps its chip.</div>`);
+      else if(it.rampVf !== undefined) lines.push(`<div class="ln">Ramp feed ${f(p.ramp.vf, 0)} → ${f(Math.floor(it.rampVf), 0)} mm/min, so the ramp keeps its chip at the new spindle speed.</div>`);
+    }
     const fm = fluteMismatch(p);
     if(fm) lines.push(`<div class="ln w">The tool description says ${fm.described} flutes, the library says ${fm.stored}. These feeds are for ${flutesFor(p).z}.</div>`);
     const rr0 = results[k] && results[k].ramp, hp = passFor(p) !== "rough" ? null : rr0 && rr0.helix ? rr0.helix : helixPlan(p);
@@ -1732,14 +1749,14 @@ function onApply(){
       setMsg("Fusion is still running an older copy of the add-in, so nothing was changed. Close and reopen Fusion, then try again."); return; }
     const name = id => (meta[id] || {}).operation || id;
     const fails = (r.results || []).filter(x => !x.ok);
-    const ok = r.applied ? `✓ Applied to ${r.applied} op${r.applied === 1 ? "" : "s"}${r.generating ? ", regenerating" : ""}` : "";
+    const ok = r.applied ? `✓ Applied to ${r.applied} op${r.applied === 1 ? "" : "s"}${r.generating && !r.warning ? ", regenerating" : ""}` : "";
     const bad = fails.length ? `${fails.length === 1 ? "1 operation wasn’t" : fails.length + " operations weren’t"} changed. ` +
       fails.map(x => `${name(x.id)}: ${x.reason}`).join(" ") : (r.applied ? "" : (r.reason || "Nothing was changed."));
     if((r.results || []).length) lastReport = { kind: "apply", when: new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC",
       rows: r.results.map(x => Object.assign({ operation: x.id }, meta[x.id], { ok: !!x.ok, reason: x.reason || "",
         written: (x.written || []).map(w => typeof w === "string" ? { name: w.split(" = ")[0], old: "?", new: w.split(" = ")[1] || "" } : w) })) };
     $("revert").classList.toggle("hidden", !r.canRevert);
-    reread(ok, bad);
+    reread(ok, [bad, r.warning].filter(Boolean).join(" "));
   }, () => { busy = false; renderApply(); setMsg("Couldn’t reach Fusion."); });
 }
 /* Tool presets: save the optimized cut on the operation's tool, so new operations with that
@@ -1754,17 +1771,18 @@ function renderPreset(){
   $("presetSec").classList.toggle("hidden", !can);
   if(!can) return;
   if(!presetTyped) $("presetName").value = presetDefault(p);
-  $("savePreset").disabled = !FUSION || busy || !$("presetName").value.trim();
-  $("savePreset").title = FUSION ? "Save as a tool preset in Fusion" : "Open this panel in Fusion to save presets";
+  const doubt = flutesInDoubt(p);
+  $("savePreset").disabled = !FUSION || busy || doubt || !$("presetName").value.trim();
+  $("savePreset").title = !FUSION ? "Open this panel in Fusion to save presets" : doubt ? "The tool has no flute count. Enter it on the card." : "Save as a tool preset in Fusion";
 }
 function onSavePreset(){
   const p = ops[idx], R = p && results[opKey(p)];
-  if(!R || !R.opt || !R.opt.ok || busy) return;
+  if(!R || !R.opt || !R.opt.ok || busy || flutesInDoubt(p)) return;
   const b = R.opt.best, values = p.kind === "bore" ? { n: b.n, vf: b.vf } : { n: b.n, vf: b.vf, ae: b.ae, ap: b.ap };
   if(R.ramp && R.ramp.vf > 0){ values.rampVf = R.ramp.vf; values.rampN = R.ramp.n; }
   const name = $("presetName").value.trim();
   busy = true; renderApply(); renderPreset(); setStatus(""); setMsg("");
-  send("savePreset", { id: opKey(p), name, values, assign: $("presetAssign").checked, library: $("presetLib").checked }).then(r => {
+  send("savePreset", { id: opKey(p), doc: p.doc, fp: p.fp, z: flutesFor(p).z, name, values, assign: $("presetAssign").checked, library: $("presetLib").checked }).then(r => {
     busy = false;
     if(!r || !r.ok){ renderApply(); renderPreset(); setMsg((r && r.reason) || "Couldn’t save the preset."); return; }
     let s = `✓ Preset “${r.name}” ${r.created ? "saved" : "updated"}`;
@@ -1785,8 +1803,8 @@ function onRevert(){
     /* Python reads every parameter back: anything that didn't return to its old value is named. */
     const bad = rows.filter(x => !x.ok).map(x => `${x.operation}: ${x.problems.join("; ")}.`).join(" ");
     const n = r && r.reverted || 0;
-    reread(n ? `↶ Reverted ${n} op${n === 1 ? "" : "s"}${r.generating === false ? "" : ", regenerating"}` : "",
-      r && r.ok ? "" : [r && r.reason || "Couldn’t revert.", bad].filter(Boolean).join(" "));
+    reread(n ? `↶ Reverted ${n} op${n === 1 ? "" : "s"}${r.generating === false || r.warning ? "" : ", regenerating"}` : "",
+      (r && r.ok ? [r.warning] : [r && r.reason || "Couldn’t revert.", bad, r && r.warning]).filter(Boolean).join(" "));
   }, () => { busy = false; renderApply(); setMsg("Couldn’t reach Fusion."); });
 }
 /* Read the ops again so Current shows what Fusion now holds. Success goes in the footer,
@@ -1968,9 +1986,13 @@ function init(){
 }
 
 function confirmMaterial(){
-  const m = $("mat").value, setups = [...new Set(readable().map(p => p.setup))];
-  send("setMaterial", { material:m, setups }).then(r => {
-    if(r && r.ok){ readable().forEach(p => p.material = m); materialChoice = null; syncMaterial(); setMsg(""); setStatus(`✓ Material saved on ${r.setups.length > 1 ? "setups" : "setup"} ${r.setups.join(", ")}`); render(); }
+  const m = $("mat").value, setups = [...new Set(readable().map(p => p.setup))], doc = (readable()[0] || {}).doc;
+  send("setMaterial", { material:m, setups, doc }).then(r => {
+    if(r && r.ok){
+      /* Only the operations asked for: the selection may be another one by now. */
+      readable().forEach(p => { if(p.doc === doc && setups.includes(p.setup)) p.material = m; });
+      if(materialChoice === m) materialChoice = null;
+      syncMaterial(); setMsg(""); setStatus(`✓ Material saved on ${r.setups.length > 1 ? "setups" : "setup"} ${r.setups.join(", ")}`); invalidate(); }
     else setMsg(r && r.reason || "Couldn’t save the material.");
   }, () => setMsg("Couldn’t reach Fusion."));
 }
