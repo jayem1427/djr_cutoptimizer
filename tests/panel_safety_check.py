@@ -467,7 +467,7 @@ def late_material_and_profiles():
 
 def buttons_after_nothing():
     """Found by the fuzz: buttons left stale when a reread brings nothing, or while results arrive."""
-    pg = Panel([P('adaptive', rough(), 'A', 1), P('adaptive', rough(), 'B', 2)])
+    pg = Panel([P('adaptive', rough(), 'A', 1), P('adaptive', rough(), 'B', 2)], working(Fmax=100, slopeMax=50))
     pg.click('#tabAll')
     pg.idle()
     off = pg.evaluate("(() => { const k = opKey(ops[1]), R = results[k]; delete results[k]; renderApply();"

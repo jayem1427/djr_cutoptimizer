@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.17.0 — 2026-12-31
+
+**Wrought aluminium now uses K<sub>c1</sub> 480 instead of 295.** Forces, torque, power and deflection read 1.63 times higher for the same cut. **Cuts that force, torque, power or deflection limit get slower; cuts limited by chip thickness, feed or rpm stay the same.**
+
+- 295 was matched to Sandvik's calculator. In 6061 on the LemonTart, clearing cuts measured about 1.3 to 1.75 times that ([#23](https://github.com/jayem1427/djr_cutoptimizer/issues/23)).
+- It is one value for every cut. Helical ramps measured higher still (2 to 4 times the old figure), and wall finishing about 0.9 times, so finishing now reads high.
+- **Leave *Force calibration* at 1.** If you set it to correct the old value, set it back, or the correction counts twice.
+- Cast aluminium, the other materials and the web calculator are unchanged.
+
 ## v0.16.0 — 2026-12-31
 
 A safety release, plus three small additions. With valid inputs the numbers are the same as v0.15.0, apart from rare cases where the best cut failed its final check and the next best one is now used. **Checked by tests, headless Chrome and about 37,000 random panel steps against a simulated Fusion, not yet in real Fusion.**

@@ -1527,11 +1527,11 @@ class WebCopy(unittest.TestCase):
             self.assertTrue(0.001 <= float(hexd) <= 0.02, name)
             self.assertTrue(0.002 <= float(hmmin) <= 0.03, name)
         al = dict((r[0], r) for r in rows)['Aluminium (wrought)']
-        self.assertEqual(al[1], '295')
+        self.assertEqual(al[1], '480')
         # 1/4" tool in aluminium: about 0.002" (0.05 mm) per tooth, as in common chip-load charts
         self.assertAlmostEqual(float(al[3]) * 6.35, 0.0508, places=3)
         # the helix speed cap comes from the material table
-        self.assertIn('"Aluminium (wrought)":      { kc1:295,  mc:0.25, hexD:0.008,  hmMin:0.005, rampVc:244 }', html)
+        self.assertIn('"Aluminium (wrought)":      { kc1:480,  mc:0.25, hexD:0.008,  hmMin:0.005, rampVc:244 }', html)
 
 
 class SecondReview(_Base):
