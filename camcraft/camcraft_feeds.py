@@ -20,8 +20,8 @@ WEB = os.environ.get('DJR_WEB') or os.path.join(os.path.dirname(os.path.dirname(
 LIMITS = os.path.join(os.environ.get('APPDATA', ''), 'djr_cutoptimizer', 'limit_profiles.json')
 CLI = os.environ.get('CAMCRAFT_CLI') or os.path.join(HOME, 'Camcraft-bin', 'camcraft-lemontart-next', 'camcraft-cli.exe')
 # CamCraft material -> the row of the calculator's material table (panel.html)
-MATERIALS = {'aluminium_6061': dict(kc1=295, mc=0.25, hexD=0.008, hmMin=0.005, rampVc=244),
-             'aluminium_7075': dict(kc1=295, mc=0.25, hexD=0.008, hmMin=0.005, rampVc=244)}
+MATERIALS = {'aluminium_6061': dict(kc1=480, mc=0.25, hexD=0.008, hmMin=0.005, rampVc=244),
+             'aluminium_7075': dict(kc1=480, mc=0.25, hexD=0.008, hmMin=0.005, rampVc=244)}
 NOT = 'NOT from the optimizer'
 
 
