@@ -106,7 +106,7 @@ def values(limits, j=None, **k):
     return op, {v['path']: v.get('new') for v in op['values']}
 
 
-@pytest.mark.parametrize('limits, load, mode', [({'vfmax': 1100}, 0.2, 'ramp'), ({'Fmax': 40}, 0.5, 'side')])
+@pytest.mark.parametrize('limits, load, mode', [({'vfmax': 1100, 'roughChipMin': 0}, 0.2, 'ramp'), ({'Fmax': 40}, 0.5, 'side')])
 def test_one_move_without_a_feed_keeps_the_whole_operation(limits, load, mode):
     op, _ = values(limits, job(load))
     assert [v['mode'] for v in op['values'] if v.get('failed')] == [mode] and op['failed'] and camcraft_feeds.edits([op]) == []
@@ -114,9 +114,34 @@ def test_one_move_without_a_feed_keeps_the_whole_operation(limits, load, mode):
 
 def test_force_calibration_efficiency_and_runout_follow_the_fusion_panel():
     assert values({'kcal': 2})[1]['feed'] < values({})[1]['feed']
-    tight = {'pmax': 0.3}
+    tight = {'pmax': 0.3, 'roughChipMin': 0}
     assert values(dict(tight, eta=None))[1]['feed'] == values(dict(tight, eta=80))[1]['feed'] == values(dict(tight, eta=0.8))[1]['feed'] < values(dict(tight, eta=1))[1]['feed']
     assert not values({'tir': 0.01})[0]['failed']
+
+
+def contour(ae):
+    j = job(); j['operations'][0].update(name='Wall finish', params={'contour': {'feed': 3657.0, 'stepdown': 5.5}})
+    return values({}, j, ae_for=lambda name: ae)
+
+
+def test_a_contour_gets_no_credit_for_chip_thinning():
+    assert contour(0.1)[1]['feed'] == contour(0.3)[1]['feed'] == 3658   # 0.0508 mm a tooth, whatever it takes off the wall
+    assert contour(0.02)[0]['failed']
+
+
+def test_a_rough_chip_too_thin_to_cut_is_refused():
+    j = job(0.1); j['operations'][0]['params']['adaptive2_d']['stepdown'] = 10.4; j['tools'][0]['definition']['flute_len'] = 25.4
+    assert 'rough chip' in values({}, j)[0]['failed']
+
+
+def test_a_helical_ramp_without_a_feed_keeps_the_operation():
+    j = job(); del j['operations'][0]['params']['adaptive2_d']['links']['approach']['ramp_feed']
+    assert 'no feed of its own' in values({}, j)[0]['kept']
+
+
+def test_a_ramp_counts_the_end_teeth():
+    j = job(); j['tools'][0]['definition']['diameter'] = 9.525; j['operations'][0]['params']['adaptive2_d']['helix_radius'] = 4.525
+    assert [v['mode'] for v in values({}, j)[0]['values'] if v.get('failed')][-1] == 'ramp'   # 0.42 Nm with them, 0.375 allowed
 
 
 def test_a_ramp_at_another_angle_gets_the_angle_its_feed_is_for():

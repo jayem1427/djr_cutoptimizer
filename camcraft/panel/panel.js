@@ -9,8 +9,10 @@ const LIMITS = [["Fmax", "Max cutting force", "N"], ["slopeMax", "Max force rise
 const NEEDED = ["Fmax", "nmax"];   // the rest may be empty
 /* S = the last answer, which is what the screen shows. want = what the person asked for, which may be ahead of it. */
 let part = "side";   // which move the force graph shows
-let S = null, want = { path:null, ae:{}, limits:null }, open = null, off = new Set(), seen = "", dirty = false, running = false, behind = false, drawing = false, hint = "";
-const ready = () => !!(S && S.ops) && !running && !behind && !dirty;
+let S = null, want = { path:null, ae:{}, limits:null }, open = null, off = new Set(), seen = "", dirty = false, running = false, behind = false, drawing = false;
+let bad = {};   // fields whose text is not a number yet: id -> [text, what to do]; nothing is saved meanwhile
+const hint = () => Object.values(bad).map(b => b[1]).join(" ");
+const ready = () => !!(S && S.ops) && !running && !behind && !dirty && !hint();
 
 async function ask(what, body){
   const r = await fetch("api/" + what, { method:"POST", headers:{ "X-Key":KEY, "Content-Type":"application/json" }, body:JSON.stringify(body || {}) });
@@ -47,7 +49,7 @@ function reason(o){
   if(o.kept && o.contour) return "";
   const f = o.values.find(v => v.failed), own = o.values.find(v => v.own);
   if(own) return "Kept. The thread mill numbers have not been cut, so the panel does not write them";
-  if(f) return `Kept. No feed for its ${f.mode === "side" ? "cut" : o.values.length > 1 ? "ramp" : "helix"} fits your limits, so its feed now is over one of them. Change its stepover, depth or ramp, or check the limits`;
+  if(f) return `Kept. No feed for its ${f.mode === "side" ? "cut" : o.values.length > 1 ? "ramp" : "helix"} fits your limits, so its feed now breaks one of them. ${o.contour ? "A very thin pass makes a chip too thin to cut: leave more, or check the limits" : (/A stepdown of [\d.]+ mm works/.exec(f.failed) || ["Change its stepover, depth or ramp, or check the limits"])[0]}`;
   if(/^two operations/.test(o.kept)) return "Kept. Two operations have this name; rename one in CamCraft";
   return "Kept. " + (o.kept || "").replace(/^a taper /, "a tapered tool ").replace(/^a /, "A ").replace(" is not covered", " is not covered by the optimizer");
 }
@@ -72,7 +74,7 @@ function row(o){
   line.append(el("span", "arrow", f && f.changed ? "→" : ""), el("span", "r new num", f && f.changed ? show("feed", f.new) : ""));
   if(o.contour){
     const a = el("span", "why ask" + (o.failed ? " bad" : "")), i = el("input", "num"), lab = el("label", "", "Radial cut"); i.id = "ae-" + o.name; lab.htmlFor = i.id;
-    i.value = S.ae[o.name] !== undefined ? +(inch() ? S.ae[o.name] / 25.4 : S.ae[o.name]).toFixed(4) : ""; i.inputMode = "decimal";
+    const ae = want.ae[o.name]; i.value = ae ? +(inch() ? ae / 25.4 : ae).toFixed(4) : ""; i.inputMode = "decimal";
     i.onclick = e => e.stopPropagation();
     field(i, "Radial cut", false, v => read({ ae:{ ...want.ae, [o.name]:v && v * (inch() ? 25.4 : 1) } }));
     a.append(lab, i, el("span", "", inch() ? "in" : "mm"), el("span", "", kept ? (o.failed ? reason(o) : "fill in to get a feed") : why(o)));
@@ -105,16 +107,22 @@ function detail(o){
   return d;
 }
 
-/* A typed number counts when the field is left or Enter is pressed. Anything else puts the old one back and says why. */
+/* "12,000" is twelve thousand and "0,02" a decimal comma, as in the Fusion panel. */
+function number(t){
+  if(/^[1-9]\d{0,2}(,\d{3})+(\.\d*)?$/.test(t)) return Number(t.replace(/,/g, ""));
+  return /^(\d+\.?\d*|\.\d+|\d*,\d+)$/.test(t) ? Number(t.replace(",", ".")) : NaN;
+}
+/* A typed number counts when the field is left or Enter is pressed. Anything else stays in the field, marked, and blocks Save. */
 function field(i, name, needed, set){
   i.dataset.was = i.value;
+  if(bad[i.id]){ i.value = bad[i.id][0]; i.setAttribute("aria-invalid", "true"); }
   const commit = () => {
-    const t = i.value.trim().replace(",", "."), v = t ? Number(t) : null;
-    if(drawing || i.value === i.dataset.was) return;
-    if(t ? !(v > 0 && isFinite(v)) : needed){
-      hint = `${name}: type a number above 0${needed ? "" : ", or leave it empty"}. The old value is back.`; i.value = i.dataset.was; say(hint); return;
-    }
-    hint = ""; i.dataset.was = i.value; set(v);
+    if(drawing) return;
+    const t = i.value.trim(), v = t ? number(t) : null, same = i.value === i.dataset.was, wrong = !same && (t ? !(v > 0) : needed), had = !!bad[i.id];
+    if(wrong) bad[i.id] = [i.value, `${name}: type a number above 0${needed ? "" : ", or leave it empty"}. Nothing is saved until then.`]; else delete bad[i.id];
+    i.toggleAttribute("aria-invalid", wrong);
+    if(wrong || (same && had)){ if(!running) say(hint()); foot(); }
+    if(!wrong && !same){ i.dataset.was = i.value; set(v); }
   };
   i.onblur = commit; i.onkeydown = e => { if(e.key === "Enter") commit(); };
 }
@@ -143,7 +151,7 @@ function force(o){
   const key = el("div", "key num");
   for(const [c, x] of [["was", a ? `Now ${Math.round(a.peak)} N` : "Now: not known"], ["next", `Proposed ${Math.round(b.peak)} N`], ["max", `${G.bends ? "Bending limit" : "Limit"} ${Math.round(G.max)} N`]]){ const k = el("span", c); k.append(el("i"), x); key.append(k); }
   const used = Math.round(100 * b.peak / G.max);
-  box.append(head, s, key, el("div", "num" + (used >= 90 ? " tight" : ""), `${used >= 90 ? "Tight: the" : "The"} proposed ${word} peaks at ${used} % of the ${G.bends ? "force that bends the tool as far as you allow" : "force limit"}.`),
+  box.append(head, s, key, el("div", "num" + (used >= 90 ? " tight" : ""), `${used >= 90 ? "Tight: the" : "The"} proposed ${word} peaks at ${used} % of the ${G.bends ? "bending limit of this tool" : "force limit"}.`),
     el("div", "dim", (G.mode === "ramp" ? "Ramps and bores get 75 % of your limit. " : "") + "Calculated for a steady cut, not measured on your machine." + (S.limits.tir > 0 ? " Runout is not drawn: one tooth will peak higher." : "")));
   return box;
 }
@@ -178,6 +186,7 @@ function paint(){
   }
   const L = $("limrows"); L.textContent = "";
   for(const [k, name, u] of LIMITS){
+    if(k === "pmax" && S.limits.usePow === false) continue;   // switched off in the Fusion panel
     const r = el("div", "row"), lab = el("label", "", name), i = el("input", "num"); i.id = "lim-" + k; lab.htmlFor = i.id; i.value = (want.limits || S.limits)[k] ?? ""; i.placeholder = k === "deflMax" ? "auto" : "none"; i.inputMode = "decimal";
     field(i, name, NEEDED.includes(k), v => read({ limits:{ ...(want.limits || S.limits), [k]:v } }));
     r.append(lab, i, el("span", "", u)); L.append(r);
@@ -200,7 +209,7 @@ async function read(extra){
   }while(asked !== JSON.stringify(want));
   running = false;
   if(!want.path) return;   // the person went back to the list
-  say(error ? error + (S ? " The numbers below are from before your last change. Press Read again." : "") : hint); draw();
+  say(error ? error + (S ? " The numbers below are from before your last change. Press Read again." : "") : hint()); draw();
 }
 function start(recent, found){
   const s = $("start"); s.textContent = "";
@@ -213,15 +222,14 @@ function start(recent, found){
   const b = el("button", "btn", "Browse..."); b.onclick = async () => { const d = await ask("browse"); if(d.path) read({ path:d.path, ae:{} }); }; s.append(b);
 }
 $("reload").onclick = () => read({});
-$("other").onclick = async () => { S = null; want.path = null; want.ae = {}; hint = ""; off.clear(); open = null; say(""); start((await ask("look")).recent, true); $("title").textContent = "Cut optimizer"; draw(); };
+$("other").onclick = async () => { S = null; want.path = null; want.ae = {}; bad = {}; off.clear(); open = null; say(""); start((await ask("look")).recent, true); $("title").textContent = "Cut optimizer"; draw(); };
 $("save").onclick = async () => {
   if(!ready()) return;
   const shown = S, asked = JSON.stringify(want); running = true; $("save").disabled = true; say("Saving the copy...", "wait");
   try{ const d = await ask("save", { path:shown.path, ae:shown.ae, limits:shown.limits, seal:shown.seal, names:chosen() }); say(`Saved ${d.saved} with ${d.count} operation${d.count > 1 ? "s" : ""} changed. Open it in CamCraft, press Generate, and read the program before you cut.`, "ok"); }
   catch(e){ say(e.message); }
   running = false;
-  if(S !== shown) return;
-  if(asked !== JSON.stringify(want)) return read({});   // typed while saving
+  if(S !== shown || asked !== JSON.stringify(want)) return want.path ? read({}) : undefined;   // typed, or another job picked, while saving
   try{ S.copy = (await ask("look", { path:S.path })).copy || S.copy; }catch(e){ /* watch says so */ }
   if(S) foot(); scrollTo(0, 0);
 };

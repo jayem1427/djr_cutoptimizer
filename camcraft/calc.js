@@ -28,7 +28,7 @@ function limitsFor(c) {
   return L;
 }
 
-function ramp(c, t, L) {   // rampLimits + rampAt: a full-width slot one lap deep, at the lightest feed that keeps the min ramp chip
+function ramp(c, t, L) {   // rampLimits, then ramp.js's own rampAt
   ["Fmax", "Tmax", "Pmax"].forEach(k => { if (L[k] > 0) L[k] *= R.LOAD_FRAC; });
   const vc = W.rampVc >= 0 && W.rampVc !== "" && W.rampVc != null ? W.rampVc : (c.mat.rampVc || 0);
   const nCap = Math.floor(R.rpmForSpeed(vc, c.D));
@@ -37,21 +37,14 @@ function ramp(c, t, L) {   // rampLimits + rampAt: a full-width slot one lap dee
   const tir = L.tir || 0, thin = L.hexMax - 2 * tir;
   if (tir > 0 && thin < chipMin && thin > 0) chipMin = thin;   // runout wider than the chip window: the thin tooth may go under the min ramp chip
   if (tir > 0 && L.hexMax - tir < chipMin + tir) return { ok: false, reason: "with this runout no feed keeps every tooth between the min ramp chip and the max chip" };
+  L.rampChip0 = chipMin;
   L.hmMin = Math.max(L.hmMinBase || 0, chipMin * C.hmPerFz(c.D, c.D));
-  const floor = Math.max(chipMin, (L.hmMinBase || 0) / C.hmPerFz(c.D, c.D)) + (L.tir || 0);
-  const angle = Math.min(R.HELIX_ANGLE, pos(W.rampMax) ? W.rampMax : Infinity), pitch = R.pitch(c.dia, angle);
-  if (pitch > R.maxPitch(c.D) + 1e-9) return { ok: false, reason: "one lap of the helix would cut over half the tool diameter deep" };
-  const cap = R.accelFeedCap(W.accelMax, c.dia), accel = cap < (pos(L.vfmax) ? L.vfmax : Infinity);
-  if (accel) {
-    L.vfmax = cap;
-    const nKeep = Math.floor(cap / (t.z * floor * 1.001));
-    if (c.ownRpm && floor > 0 && nKeep > 0 && nKeep < L.nmax) L.nmax = nKeep;
-  }
-  const o = C.optimize(t, L, { aeLock: c.D, apLock: Math.max(pitch, 0.01) });
-  if (!o.ok || !o.best) return { ok: false, reason: o.reason || "no ramp feed fits the limits" };
-  const n = o.best.n, vf = floor > 0 ? Math.min(o.best.vf, Math.ceil(floor * n * t.z - 1e-6)) : o.best.vf;
-  return { ok: true, n, vf, fz: vf / (n * t.z), pitch, angle, vc, speedCapped: c.ownRpm && isFinite(nCap) && n >= nCap - 1,
-    limit: vf < o.best.vf ? "the min ramp chip" : o.best.bindLabel };
+  if (pos(W.accelMax)) L.accelMax = W.accelMax;
+  const angle = Math.min(R.HELIX_ANGLE, pos(W.rampMax) ? W.rampMax : Infinity), r = R.rampAt(C, t, L, R.diameters(c.dia, c.minDia), angle, !!c.ownRpm);
+  if (!r || r.skip) return { ok: false, reason: (r && r.skip) || "no ramp feed fits the limits" };
+  const n = r.edge.n, full = Math.max(chipMin, (L.hmMinBase || 0) / C.hmPerFz(c.D, c.D)) + tir;
+  return { ok: true, n, vf: r.vf, fz: r.vf / (n * t.z), pitch: r.pitch, dia: r.dia, angle, vc, speedCapped: !!c.ownRpm && isFinite(nCap) && n >= nCap - 1,
+    limit: r.vf >= Math.ceil(full * n * t.z - 1e-6) ? "the min ramp chip" : r.edge.bindLabel };
 }
 
 /* Force over one turn of the tool, every half degree (the Fusion panel's "Force over one revolution"), and its exact peak. */
@@ -63,7 +56,7 @@ function turn(c, t, ae, ap, n, vf) {
 }
 /* Both curves with the force limit that held for this cut: the typed one, or less where the tool would bend too far. */
 function graph(c, t, L, ae, ap, n, vf) {
-  const w = c.now || {}, apNow = c.mode === "ramp" ? (w.pitch || (pos(w.angle) ? R.pitch(c.dia, w.angle) : 0)) : ap;
+  const w = c.now || {}, apNow = c.mode === "ramp" ? (w.pitch || (pos(w.angle) ? R.pitch(w.dia || c.dia, w.angle) : 0)) : ap;
   return { now: turn(c, t, ae, apNow, w.n, w.vf), next: turn(c, t, ae, ap, n, vf), max: +L.Fmax.toFixed(1), bends: !!L.deflBinds };
 }
 
@@ -71,9 +64,11 @@ const out = inp.cuts.map(c => {
   const t = { D: c.D, z: c.z, helix: c.helix || W.helixDefault || 45, kc1: c.mat.kc1 * (pos(W.kcal) ? W.kcal : 1), mc: c.mat.mc }, L = limitsFor(c);
   if (c.mode === "ramp") {
     const r = ramp(c, t, L);
-    return Object.assign({ id: c.id, version: C.VERSION }, r, inp.graph && r.ok ? { graph: graph(c, t, L, c.D, r.pitch, r.n, r.vf) } : {});
+    return Object.assign({ id: c.id, version: C.VERSION }, r, inp.graph && r.ok ? { graph: graph(Object.assign(c, { dia: r.dia }), t, L, c.D, r.pitch, r.n, r.vf) } : {});
   }
-  const o = C.optimize(t, L, { aeLock: c.ae, apLock: c.ap, kind: c.kind }), b = o.best;
+  const o = C.optimize(t, L, { aeLock: c.ae, apLock: c.ap, kind: c.kind, rough: !c.finish,
+    roughAeFrac: W.roughAeMin >= 0 && W.roughAeMin !== "" && W.roughAeMin != null ? W.roughAeMin / 100 : undefined,
+    roughHexFrac: W.roughChipMin >= 0 && W.roughChipMin !== "" && W.roughChipMin != null ? W.roughChipMin / 100 : undefined }), b = o.best;
   if (!o.ok || !b) return { id: c.id, ok: false, reason: o.reason || "no feasible cut inside the limits" };
   let limit = b.bindLabel || b.bind || null;
   if (b.bind === "force" && L.deflBinds) limit = "tool deflection";

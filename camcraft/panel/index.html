@@ -74,6 +74,7 @@ main{ flex:1; padding:0 12px 12px; }
 .tight{ font-weight:600; }
 .ask{ display:flex; align-items:center; gap:6px; }
 .ask input,.lim input{ color:var(--text); width:64px; height:22px; padding:0 6px; text-align:right; background:var(--field); border:1px solid var(--control_border); border-radius:calc(var(--radius) * .7); }
+input[aria-invalid]{ border-color:var(--form_error) !important; outline:1px solid var(--form_error); }
 .note{ margin-top:6px; }
 details.lim{ margin-top:14px; border-top:1px solid var(--border); }
 details.lim summary{ padding:8px 0; cursor:pointer; font-weight:600; }

@@ -115,7 +115,8 @@ def save(q):
         for name, change in todo: cam.call('edit_operation', {'name': name, 'params': change})
         cam.call('save_project', {'path': target.replace('\\', '/'), 'overwrite': False})
         cam.call('open_project', {'path': target.replace('\\', '/')})
-        check(json.loads(cam.call('get_job')), todo)
+        try: check(json.loads(cam.call('get_job')), todo)
+        except ValueError as e: raise ValueError('%s The copy is %s.' % (e, os.path.basename(target)))
         return dict(saved=os.path.basename(target), count=len(todo))
     return with_job(q['path'], do)
 

@@ -121,24 +121,26 @@ def plan(op, tool, mat, ae_for, ramp_rpm):
         return ([(c, {'feed': 'vf', 'spindle_rpm': 'n'})], None) if c else (None, why)
     if d['kind'] != 'end_mill': return None, 'a %s is not covered' % d['kind'].replace('_', ' ')
     side = {'feed': 'vf', 'spindle_rpm': 'n'}
+    fin = bool(re.search(r'finish|\bfin\b', op['name'], re.I))   # the Fusion panel's rule
     cuts = []
     if key == 'face':
-        cuts.append((dict(base, mode='side', ae=min(p['stepover'], D), ap=depth(p)), side))
+        cuts.append((dict(base, mode='side', ae=min(p['stepover'], D), ap=depth(p), kind='face', finish=fin), side))
     elif key in ('adaptive2_d', 'pocket3d', 'pocket') and p.get('optimal_load') and p.get('strategy', 'adaptive') == 'adaptive':
-        cuts.append((dict(base, mode='side', ae=p['optimal_load'] * D, ap=depth(p), stock=p.get('stock_to_leave')), side))
+        cuts.append((dict(base, mode='side', ae=p['optimal_load'] * D, ap=depth(p), stock=p.get('stock_to_leave'), kind='adaptive', finish=fin), side))
         ap = (p.get('links') or {}).get('approach') or {}
-        if p.get('entry') == 'helix' and 'ramp_feed' in ap:
+        if p.get('entry') == 'helix':
+            if not ap.get('ramp_feed'): return None, 'its helical ramp has no feed of its own; set one in CamCraft'
             w = {'links.approach.ramp_feed': 'vf'}
             if ramp_rpm: w['links.approach.ramp_rpm'] = 'n'
             if ap.get('helix_pitch'): return None, 'its ramp is set by pitch, not by angle'
             w['links.approach.helix_angle'] = 'angle'   # the ramp feed only holds at this angle
-            cuts.append((dict(base, mode='ramp', dia=2 * p['helix_radius'], ownRpm=ramp_rpm), w))
+            cuts.append((dict(base, mode='ramp', dia=2 * p['helix_radius'], minDia=2 * (ap.get('helix_min_radius') or 0), ownRpm=ramp_rpm), w))
     elif key == 'contour':
         ae = ae_for(op['name'])
         if ae is None: return None, 'a contour states no radial cut (give --ae "NAME=mm")'
-        cuts.append((dict(base, mode='side', ae=ae, ap=depth(p), finish=True), side))
+        cuts.append((dict(base, mode='side', ae=ae, ap=depth(p), kind='contour', finish=True), side))
     elif key == 'bore' and p.get('helical'):
-        dias = {round(2 * h['radius'] - D, 4) for h in p['holes']}
+        dias = {round(2 * (h['radius'] - (p.get('stock_to_leave') or 0)) - D, 4) for h in p['holes']}
         if len(dias) != 1 or min(dias) <= 0: return None, 'holes of several sizes, or no wider than the tool'
         dia = dias.pop()
         if dia > D + 1e-9: return None, 'the helix is wider than the tool and leaves a post'
@@ -169,7 +171,7 @@ def running(op, tool, p, mode):
     """What a cut runs at now, for the force graph."""
     ap = (p.get('links') or {}).get('approach') or {}
     rpm = op.get('spindle_rpm') or tool['definition'].get('rpm')
-    if mode == 'ramp' and 'ramp_feed' in ap: return dict(n=ap.get('ramp_rpm') or rpm, vf=ap['ramp_feed'], angle=ap.get('helix_angle'))
+    if mode == 'ramp' and 'bore' not in op['params']: return dict(n=ap.get('ramp_rpm') or rpm, vf=ap.get('ramp_feed'), angle=ap.get('helix_angle'))
     return dict(n=rpm, vf=p.get('feed'), pitch=p.get('stepdown') if mode == 'ramp' else None)
 
 
@@ -216,14 +218,12 @@ def propose(job, limits, ae_for=lambda name: None, only=(), ramp_rpm=True, caps=
                 if path.endswith('rpm'): tag = 'ramp speed cap %g m/min' % r['vc'] if r.get('speedCapped') else ''
                 elif k == 'angle': tag = 'the ramp feed needs this angle'
                 elif k == 'pitch': tag = '%.1f deg helix' % r['angle']
-                elif c['mode'] == 'ramp': tag = why + ', %.1f deg on a %.2f mm helix, chip %.4f' % (r['angle'], c['dia'], r['fz'])
+                elif c['mode'] == 'ramp': tag = why + ', %.1f deg on a %.2f mm helix, chip %.4f' % (r['angle'], r['dia'], r['fz'])
                 else: tag = why + ', ae %.2f ap %.2f, chip %.4f, %.0f N' % (c['ae'], c['ap'], r['hex'], r['F'])
                 o['values'].append(dict(path=path, now=now, new=new, tag=tag, limit=why, own=bool(c.get('own')), mode=c['mode'],
-                                        ae=c.get('ae'), ap=c.get('ap'), dia=c.get('dia'), F=r.get('F'), hex=r.get('hex'), fz=r.get('fz'), angle=r.get('angle'),
+                                        ae=c.get('ae'), ap=c.get('ap'), dia=r.get('dia'), F=r.get('F'), hex=r.get('hex'), fz=r.get('fz'), angle=r.get('angle'),
                                         changed=now is None or abs(now - new) > 0.01 * max(abs(new), 1e-9)))   # under 1 % is the same value
             if r.get('graph') and not c.get('own'): o['graphs'].append(dict(r['graph'], mode=c['mode']))
-            if c.get('finish') and not c.get('own'):
-                note = (note + '; ' if note else '') + "CamCraft's chip load check gives a contour no chip thinning and may refuse this feed (NeoTech/Camcraft#10322)"
         o['failed'] = next((v['failed'] for v in o['values'] if v.get('failed')), None)   # one move without a feed keeps the whole operation
         o['note'] = note; out.append(o)
     return next((r.get('version') for r in res.values() if r.get('version')), '?'), out

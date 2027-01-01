@@ -40,9 +40,9 @@ Download `cut_optimizer_for_camcraft` from the release page and unzip it. Keep i
 
 ![One operation opened](images/camcraft/3-detail.png)
 
-**5. Fill in the radial cut of a contour.** CamCraft doesn't store how much a contour takes off the wall, so the panel can't guess it. The contour is then treated as a **finishing** pass. Leave it empty for a roughing contour.
+**5. Fill in the radial cut of a contour.** CamCraft doesn't store how much a contour takes off the wall, so the panel can't guess it. The contour is then treated as a **finishing** pass. Leave it empty for a roughing contour. A very thin pass, such as 0.02 mm, is refused: its chip is too thin to cut at any feed the limits allow.
 
-![A radial cut of 0.02 mm typed in for a bore finish](images/camcraft/4-radial-cut.png)
+![A radial cut of 0.1 mm typed in for a bore finish](images/camcraft/4-radial-cut.png)
 
 **6. Check your limits** at the bottom of the list. If you use the Fusion add-in, these are the limits you saved there, and a change here lasts until you close the window. They are in metric units, also for an inch job. Otherwise you get starting values: set your own, and the panel remembers them.
 
@@ -68,7 +68,8 @@ Stepover and depth stay as you set them, except a bore's stepdown.
 ## If something looks wrong
 
 - **An operation says no feed fits your limits.** The whole operation is kept, so its feed now is over one of them. Take a smaller stepover or depth, or check the limits.
+- **A number you typed has a red border.** It isn't a number above 0. Nothing is saved until you correct it.
+- **An operation says its ramp has no feed of its own.** Set a ramp feed in CamCraft, save, and press *Read again*.
 - **The ramp spindle speed is missing.** CamCraft 0.34.0 as released can't store one. The ramp then runs at the cutting speed, which can weld chips in aluminium. The panel says so on the operation.
-- **CamCraft refuses an operation after you press Generate.** It can refuse a fast, thin finishing contour. Lower that feed in CamCraft.
 - **The colours are Dark instead of your theme.** Your theme is newer than the panel, or its file can't be read.
 - **The flute count is wrong.** The panel trusts the tool's name ("3FL") over the stored number.

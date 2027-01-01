@@ -39,7 +39,7 @@ Limits:
 - The Fusion panel's *Ramp at cutting speed* and its per-tool helix and stickout values are not used here.
 - The flute count comes from the tool's name ("3FL", "3 FLUTE") when it has one.
 - The stick-out is taken as 1.25 x the flute length, as the panel does when it has none.
-- CamCraft can refuse what this writes: a thin contour finish at a high feed (NeoTech/Camcraft#10322), and a
-  feed above the one stored on the tool.
+- A contour gets no credit for chip thinning, as in the Fusion panel, so a very thin pass is refused.
+- CamCraft can refuse what this writes, such as a feed above the one stored on the tool.
 - Checked against a real job only for 6061. `--ui` reads the open window; writing through it is not tested. Regenerate after applying and read the
   posted program before cutting.
