@@ -30,6 +30,8 @@ web/panel.html       the compact panel the palette opens (owned here). Holds the
                      (kc1, mc, chip limits), deflection, per-op-type defaults and the bulk view.
 web/optimizer.js     the model (the same file as cutcalculator's; see above)
 web/ramp.js          PURE helical-ramp helpers (RampPlan), owned here
+camcraft/            feeds for a CamCraft job: camcraft_feeds.py (command line and propose()), calc.js,
+                     camcraft_panel.py + panel/ (the window; docs/camcraft-guide.md). Separate release zip.
 docs/images/         README renderings of panel.html (headless Chrome, fake bridge, sample ops)
 scripts/djr_dump_cam_params/  Fusion script that dumps every op/tool parameter
 tools/               build_release.py, release_intro.md + release_install.md (release notes), sync_web.py

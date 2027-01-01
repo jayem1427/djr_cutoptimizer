@@ -24,6 +24,9 @@ DUMP = "djr_dump_cam_params"
 INCLUDE_FILES = [f"{ADDIN}.py", f"{ADDIN}.manifest", f"{ADDIN}.svg", "config.py",
                  "README.md", "CHANGELOG.md", "LICENSE"]
 INCLUDE_DIRS = ["commands", "lib", "web"]
+CAMCRAFT = "cut_optimizer_for_camcraft"
+CAMCRAFT_FILES = ["Cut optimizer for CamCraft.bat", "LICENSE", "docs/camcraft-guide.md"]
+CAMCRAFT_DIRS = ["camcraft", "web", "docs/images/camcraft"]
 EXCLUDE_PARTS = {"__pycache__", ".DS_Store"}
 EXCLUDE_SUFFIXES = {".pyc", ".pyo"}
 
@@ -100,9 +103,14 @@ def main() -> None:
     with zipfile.ZipFile(dump_zip, "w", zipfile.ZIP_DEFLATED) as zf:
         for path in files_under(ROOT / "scripts" / DUMP):
             zf.write(path, f"{DUMP}/{path.relative_to(ROOT / 'scripts' / DUMP).as_posix()}")
+    camcraft_zip = dist / f"{CAMCRAFT}-v{manifest_version}.zip"
+    with zipfile.ZipFile(camcraft_zip, "w", zipfile.ZIP_DEFLATED) as zf:
+        for path in [ROOT / f for f in CAMCRAFT_FILES] + [p for d in CAMCRAFT_DIRS for p in files_under(ROOT / d)]:
+            zf.write(path, f"{CAMCRAFT}/{path.relative_to(ROOT).as_posix()}")
     (dist / "RELEASE_NOTES.md").write_text(notes, encoding="utf-8")
     print(zip_path)
     print(dump_zip)
+    print(camcraft_zip)
 
 
 if __name__ == "__main__":

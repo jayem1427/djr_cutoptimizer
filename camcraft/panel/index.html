@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cut optimizer</title>
+<link rel="icon" href="data:,">
+<style>
+/* Every colour comes from the theme the person chose in CamCraft (see applyLook); these are its Dark. */
+@font-face{ font-family:"IBM Plex Sans"; src:url("IBMPlexSans-Variable.ttf"); font-weight:100 700; }
+:root{ --panel:#272b34; --panel_header:#2f343e; --field:#1e2229; --text:#dee2e8; --text_dim:#949ba8; --border:#3f4552; --accent:#3a88ee;
+  --accent_soft:#2a466e; --on_accent:#fff; --control_fill:#1c1f26; --control_border:#4a5262; --hover:#363d4a; --form_success:#8fdb9a; --form_error:#f06460;
+  --viewport_top:#2e3440; --radius:6px; --bevel:none; --scale:1; }
+*,*::before,*::after{ box-sizing:border-box; margin:0; padding:0; }
+html{ background:var(--panel); zoom:var(--scale); scrollbar-color:var(--control_border) var(--panel); }
+body{ color:var(--text); font:12.5px/1.4 "IBM Plex Sans","Segoe UI",sans-serif; }
+button,input{ font:inherit; color:inherit; }
+.num{ font-variant-numeric:tabular-nums; }
+:focus-visible{ outline:2px solid var(--accent); outline-offset:1px; }
+.app{ min-height:calc(100vh / var(--scale)); display:flex; flex-direction:column; }
+header{ display:flex; align-items:center; gap:8px; height:36px; padding:0 12px; background:var(--panel_header); border-bottom:1px solid var(--border); position:sticky; top:0; z-index:2; }
+header h1{ font-size:13px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; }
+.btn{ min-height:28px; padding:0 12px; background:var(--control_fill); border:1px solid var(--control_border); border-radius:var(--radius); box-shadow:var(--bevel); cursor:pointer; white-space:nowrap; }
+.btn:hover{ background:var(--hover); }
+.btn.small{ min-height:22px; padding:0 8px; }
+.btn.go{ background:var(--accent); border-color:var(--accent); color:var(--on_accent); font-weight:600; }
+.btn:disabled{ opacity:.5; cursor:default; }
+main{ flex:1; padding:0 12px 12px; }
+.sum{ padding:10px 0 8px; }
+.sum b{ font-size:14px; font-weight:600; display:block; }
+.dim{ color:var(--text_dim); }
+.setup{ display:flex; align-items:baseline; gap:8px; padding:10px 0 4px; font-weight:600; border-bottom:1px solid var(--border); }
+.setup .heads{ margin-left:auto; display:grid; grid-template-columns:58px 14px 58px; font-weight:400; color:var(--text_dim); text-align:right; }
+.op{ border-bottom:1px solid var(--border); }
+.line{ display:grid; grid-template-columns:18px minmax(0,1fr) 58px 14px 58px; align-items:center; column-gap:0; min-height:30px; padding:4px 0; cursor:pointer; }
+.line:hover{ background:var(--hover); }
+.line input[type=checkbox]{ display:block; width:13px; height:13px; accent-color:var(--accent); }
+.line .name{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding-right:8px; }
+.line .r{ text-align:right; }
+.line .arrow{ text-align:center; color:var(--text_dim); }
+.line .new{ font-weight:600; }
+.line .why{ grid-column:2 / -1; color:var(--text_dim); font-size:11.5px; }
+.op.open{ background:var(--panel_header); box-shadow:inset 3px 0 0 var(--accent); }
+.op.open .name{ font-weight:600; }
+.op.kept .line{ cursor:default; }
+.op.kept .line:hover{ background:none; }
+.op.kept .name{ color:var(--text_dim); }
+.detail{ padding:2px 8px 10px 18px; }
+.detail table{ width:100%; border-collapse:collapse; }
+.detail th{ font-weight:400; color:var(--text_dim); text-align:right; padding:2px 0; }
+.detail td{ text-align:right; padding:3px 0; border-top:1px solid var(--border); }
+.detail th:first-child,.detail td:first-child{ text-align:left; }
+.detail td.ch{ font-weight:600; }
+.detail td.u{ width:62px; text-align:left; padding-left:6px; color:var(--text_dim); }
+.cap{ margin-top:8px; }
+.meter{ height:6px; margin:4px 0 2px; background:var(--field); border:1px solid var(--control_border); border-radius:3px; overflow:hidden; }
+.meter i{ display:block; height:100%; background:var(--accent); }
+.ask{ display:flex; align-items:center; gap:6px; }
+.ask input,.lim input{ color:var(--text); width:64px; height:22px; padding:0 6px; text-align:right; background:var(--field); border:1px solid var(--control_border); border-radius:calc(var(--radius) * .7); }
+.note{ margin-top:6px; }
+details.lim{ margin-top:14px; border-top:1px solid var(--border); }
+details.lim summary{ padding:8px 0; cursor:pointer; font-weight:600; }
+.lim .row{ display:flex; align-items:center; gap:6px; min-height:28px; }
+.lim .row label{ flex:1; }
+.lim .row span{ width:52px; color:var(--text_dim); }
+footer{ position:sticky; bottom:0; display:flex; align-items:center; gap:12px; padding:10px 12px; background:var(--panel_header); border-top:1px solid var(--border); }
+footer p{ flex:1; min-width:0; overflow-wrap:anywhere; }
+.msg{ margin-top:10px; padding:8px 10px; border:1px solid var(--form_error); border-radius:var(--radius); }
+.msg.wait{ border-color:var(--border); }
+.msg.ok{ border-color:var(--form_success); }
+.start{ padding:16px 0; display:flex; flex-direction:column; align-items:flex-start; gap:8px; }
+.start .job{ width:100%; text-align:left; overflow:hidden; text-overflow:ellipsis; }
+.hidden{ display:none !important; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header><h1 id="title">Cut optimizer</h1><button class="btn small hidden" id="other">Open another job</button><button class="btn small hidden" id="reload">Read again</button></header>
+  <main>
+    <div id="msg" class="msg hidden" role="status"></div>
+    <section id="start" class="start hidden"></section>
+    <section id="job" class="hidden">
+      <div class="sum"><b id="sum"></b><span class="dim" id="sub"></span></div>
+      <div id="ops"></div>
+      <details class="lim" id="limits"><summary>Limits</summary><div id="limrows"></div><p class="dim" id="limnote"></p></details>
+    </section>
+  </main>
+  <footer id="foot" class="hidden"><p class="dim" id="dest"></p><button class="btn go" id="save">Save a copy</button></footer>
+</div>
+<script src="panel.js"></script>
+</body>
+</html>

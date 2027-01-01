@@ -2,19 +2,26 @@
 
 Sets the feeds and speeds of a CamCraft job from this add-in's model, without Fusion.
 
+**Most people want the panel:** double-click `Cut optimizer for CamCraft.bat`. The [guide](../docs/camcraft-guide.md) has pictures.
+The rest of this page is the command line. Both read the same `propose()` in `camcraft_feeds.py`, so they show the same numbers.
+
     python camcraft/camcraft_feeds.py JOB.cc                      # table: now, proposed, which limit governs
     python camcraft/camcraft_feeds.py JOB.cc --apply              # writes JOB.djr.cc; JOB.cc is not changed
     python camcraft/camcraft_feeds.py JOB.cc --apply --in-place
     python camcraft/camcraft_feeds.py --ui --apply                # the open CamCraft window (each write asks for a click)
     --only OP2                only operations whose name contains the text
     --ae "bore finish=0.02"   radial cut of a contour, in mm (a contour does not state it)
-    --no-ramp-rpm             for a CamCraft without a ramp spindle speed
+    --no-ramp-rpm             leave the ramp spindle speed alone (automatic for a CamCraft without one, such as 0.34.0 as released)
     --thread                  also write the thread mill values
     --experimental-caps       the stress cap and the stock-based rough deflection cap
 
 It reads the job through `camcraft-cli mcp` (`CAMCRAFT_CLI` names the build), runs `web/optimizer.js` and
 `web/ramp.js` under Node with the limits the panel saved (`%APPDATA%\djr_cutoptimizer\limit_profiles.json`,
 read only), and writes with `edit_operation`. Needs Python 3 and Node. It is not part of the released add-in zip.
+
+`camcraft_panel.py` serves `panel/` to this computer only. `panel/app_prefs.py` reads the theme and text size from CamCraft's
+`prefs.json` and `view.json` (or SolidCraft's `app.ron` with `--follow solidcraft`) and never writes them. The built-in themes live
+inside those programs, so `panel/themes.json` is a copy; `tools/sync_camcraft_themes.py` renews it.
 
 `calc.js` repeats rules that live in `web/panel.html` (material rows, `effLimits`, `rampLimits`, `rampAt`,
 `optimizeBore`). When one of those changes, change it here too.
@@ -32,5 +39,5 @@ Limits:
 - The stick-out is taken as 1.25 x the flute length, as the panel does when it has none.
 - CamCraft can refuse what this writes: a thin contour finish at a high feed (NeoTech/Camcraft#10322), and a
   feed above the one stored on the tool.
-- Checked against a real job only for 6061. `--ui` is not tested. Regenerate after applying and read the
+- Checked against a real job only for 6061. `--ui` reads the open window; writing through it is not tested. Regenerate after applying and read the
   posted program before cutting.
