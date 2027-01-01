@@ -40,6 +40,7 @@ main{ flex:1; padding:0 12px 12px; }
 .line .arrow{ text-align:center; color:var(--text_dim); }
 .line .new{ font-weight:600; }
 .line .why{ grid-column:2 / -1; color:var(--text_dim); font-size:11.5px; }
+.why.bad{ color:var(--form_error); }
 .op.open{ background:var(--panel_header); box-shadow:inset 3px 0 0 var(--accent); }
 .op.open .name{ font-weight:600; }
 .op.kept .line{ cursor:default; }
@@ -52,9 +53,25 @@ main{ flex:1; padding:0 12px 12px; }
 .detail th:first-child,.detail td:first-child{ text-align:left; }
 .detail td.ch{ font-weight:600; }
 .detail td.u{ width:62px; text-align:left; padding-left:6px; color:var(--text_dim); }
-.cap{ margin-top:8px; }
-.meter{ height:6px; margin:4px 0 2px; background:var(--field); border:1px solid var(--control_border); border-radius:3px; overflow:hidden; }
-.meter i{ display:block; height:100%; background:var(--accent); }
+.force{ margin:10px 0 6px; padding-top:8px; border-top:1px solid var(--border); }
+.fhead{ display:flex; align-items:center; gap:4px; margin-bottom:4px; }
+.fhead b{ flex:1; font-weight:600; }
+.tab{ min-height:22px; padding:0 8px; background:var(--control_fill); border:1px solid var(--control_border); border-radius:var(--radius); box-shadow:var(--bevel); cursor:pointer; }
+.tab.on{ background:var(--accent); border-color:var(--accent); color:var(--on_accent); }
+.force svg{ display:block; width:100%; }
+.force svg .plot{ fill:var(--field); stroke:var(--control_border); }
+.force svg .grid{ stroke:var(--border); opacity:.6; }
+.force svg .tick{ fill:var(--text_dim); font-size:11px; }
+.force svg path{ fill:none; stroke-linejoin:round; }
+.force svg .fill{ fill:var(--accent); opacity:.18; }
+.force svg .was{ stroke:var(--text_dim); stroke-width:1.5; }
+.force svg .next{ stroke:var(--accent); stroke-width:2; }
+.force svg .max{ stroke:var(--form_error); stroke-width:1.5; stroke-dasharray:5 3; }
+.key{ display:flex; flex-wrap:wrap; gap:2px 14px; margin:2px 0 4px; }
+.key i{ display:inline-block; width:16px; margin-right:5px; vertical-align:middle; border-top:2px solid var(--text_dim); }
+.key .next i{ border-color:var(--accent); border-top-width:3px; }
+.key .max i{ border-color:var(--form_error); border-top-style:dashed; }
+.tight{ font-weight:600; }
 .ask{ display:flex; align-items:center; gap:6px; }
 .ask input,.lim input{ color:var(--text); width:64px; height:22px; padding:0 6px; text-align:right; background:var(--field); border:1px solid var(--control_border); border-radius:calc(var(--radius) * .7); }
 .note{ margin-top:6px; }

@@ -130,6 +130,8 @@ def plan(op, tool, mat, ae_for, ramp_rpm):
         if p.get('entry') == 'helix' and 'ramp_feed' in ap:
             w = {'links.approach.ramp_feed': 'vf'}
             if ramp_rpm: w['links.approach.ramp_rpm'] = 'n'
+            if ap.get('helix_pitch'): return None, 'its ramp is set by pitch, not by angle'
+            w['links.approach.helix_angle'] = 'angle'   # the ramp feed only holds at this angle
             cuts.append((dict(base, mode='ramp', dia=2 * p['helix_radius'], ownRpm=ramp_rpm), w))
     elif key == 'contour':
         ae = ae_for(op['name'])
@@ -163,10 +165,18 @@ def merge(a, b):
     return a
 
 
-def propose(job, limits, ae_for=lambda name: None, only=(), ramp_rpm=True, caps=False):
+def running(op, tool, p, mode):
+    """What a cut runs at now, for the force graph."""
+    ap = (p.get('links') or {}).get('approach') or {}
+    rpm = op.get('spindle_rpm') or tool['definition'].get('rpm')
+    if mode == 'ramp' and 'ramp_feed' in ap: return dict(n=ap.get('ramp_rpm') or rpm, vf=ap['ramp_feed'], angle=ap.get('helix_angle'))
+    return dict(n=rpm, vf=p.get('feed'), pitch=p.get('stepdown') if mode == 'ramp' else None)
+
+
+def propose(job, limits, ae_for=lambda name: None, only=(), ramp_rpm=True, caps=False, graph=False):
     """Every operation with its current and proposed values. The table, --apply and the panel all read this.
 
-    (version, [{name, setup, tool, kept: reason or None, note, values: [{path, now, new, why, own, mode, changed, ...}]}])"""
+    (version, [{name, setup, tool, kept: reason or None, failed: reason or None, note, values: [{path, now, new, why, own, mode, changed, ...}]}])"""
     tools = {t['name']: t for t in job['tools']}
     mats = {s['name']: MATERIALS.get(s.get('material_in_force')) for s in job['setups']}
     rows, cuts = [], []
@@ -181,10 +191,10 @@ def propose(job, limits, ae_for=lambda name: None, only=(), ramp_rpm=True, caps=
         todo, why = plan(op, tool, mats.get(op.get('setup')), ae_for, ramp_rpm)
         rows.append((op, tool, todo, why))
         for i, (c, _) in enumerate(todo or []):
-            c['id'] = '%d:%d' % (len(rows) - 1, i); cuts.append(c)
+            c['id'] = '%d:%d' % (len(rows) - 1, i); c['now'] = running(op, tool, next(iter(op['params'].values())), c['mode']); cuts.append(c)
     if not shutil.which('node'): raise SystemExit('Node.js was not found. Install it from nodejs.org, then try again.')
     res = json.loads(subprocess.run(['node', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'calc.js')],
-                                    input=json.dumps({'web': WEB, 'limits': limits, 'cuts': cuts, 'experimentalCaps': caps}).encode(),
+                                    input=json.dumps({'web': WEB, 'limits': limits, 'cuts': cuts, 'experimentalCaps': caps, 'graph': graph}).encode(),
                                     stdout=subprocess.PIPE, check=True, creationflags=NO_WINDOW).stdout)
     res = {r['id']: r for r in res}
     out = []
@@ -192,36 +202,41 @@ def propose(job, limits, ae_for=lambda name: None, only=(), ramp_rpm=True, caps=
         p = next(iter(op['params'].values()))
         note = flutes(tool)[1] if tool else None
         o = dict(name=op['name'], setup=op.get('setup'), tool=tool['name'] if tool else None, kept=None if todo else why,
-                 contour=next(iter(op['params'])) == 'contour', feed=p.get('feed', 0), values=[])
+                 contour=next(iter(op['params'])) == 'contour', feed=p.get('feed', 0), values=[], graphs=[])
         for i, (c, writes) in enumerate(todo or []):
             r = res['%d:%d' % (ri, i)]
             if not r['ok']:
-                o['values'].append(dict(path=next(iter(writes)), failed=r['reason'], mode=c['mode'])); continue
+                o['values'].append(dict(path=next(iter(writes)), failed=r['reason'], own=bool(c.get('own')), mode=c['mode'])); continue
             posts = op.get('spindle_rpm') or tool['definition'].get('rpm')
             for path, k in writes.items():
-                new = round(r[k], 3 if k == 'pitch' else 0)
+                new = round(r[k], 3 if k in ('pitch', 'angle') else 0)
                 now = posts if path == 'spindle_rpm' else get(p, path)
+                if k == 'angle' and now is not None and abs(now - new) < 0.005: continue   # already there
                 why = r['limit'] or ''
                 if path.endswith('rpm'): tag = 'ramp speed cap %g m/min' % r['vc'] if r.get('speedCapped') else ''
+                elif k == 'angle': tag = 'the ramp feed needs this angle'
                 elif k == 'pitch': tag = '%.1f deg helix' % r['angle']
                 elif c['mode'] == 'ramp': tag = why + ', %.1f deg on a %.2f mm helix, chip %.4f' % (r['angle'], c['dia'], r['fz'])
                 else: tag = why + ', ae %.2f ap %.2f, chip %.4f, %.0f N' % (c['ae'], c['ap'], r['hex'], r['F'])
                 o['values'].append(dict(path=path, now=now, new=new, tag=tag, limit=why, own=bool(c.get('own')), mode=c['mode'],
                                         ae=c.get('ae'), ap=c.get('ap'), dia=c.get('dia'), F=r.get('F'), hex=r.get('hex'), fz=r.get('fz'), angle=r.get('angle'),
                                         changed=now is None or abs(now - new) > 0.01 * max(abs(new), 1e-9)))   # under 1 % is the same value
+            if r.get('graph') and not c.get('own'): o['graphs'].append(dict(r['graph'], mode=c['mode']))
             if c.get('finish') and not c.get('own'):
                 note = (note + '; ' if note else '') + "CamCraft's chip load check gives a contour no chip thinning and may refuse this feed (NeoTech/Camcraft#10322)"
+        o['failed'] = next((v['failed'] for v in o['values'] if v.get('failed')), None)   # one move without a feed keeps the whole operation
         o['note'] = note; out.append(o)
     return next((r.get('version') for r in res.values() if r.get('version')), '?'), out
 
 
 def edits(ops, thread=False):
-    """[(operation, edit_operation params)] for the proposed values that differ; the thread mill only when asked."""
+    """[(operation, edit_operation params)] for the proposed values that differ; never part of an operation; the thread mill only when asked."""
     out = []
     for o in ops:
+        if o['failed']: continue
         change = {}
         for v in o['values']:
-            if not v.get('failed') and v['changed'] and (thread or not v['own']): merge(change, nest(v['path'], v['new']))
+            if v['changed'] and (thread or not v['own']): merge(change, nest(v['path'], v['new']))
         if change: out.append((o['name'], change))
     return out
 
@@ -258,6 +273,7 @@ def main():
             tag = v['tag']
             if v['own']: tag = '%s (thread model of this tool)%s: %s' % (NOT, '' if a.thread else ', shown only (--thread writes it)', tag)
             print('%-40s %-26s %9s %9s  %s' % (o['name'][:40], v['path'], '%g' % v['now'] if v['now'] is not None else '-', '%g' % v['new'], tag))
+        if o['failed'] and len(o['values']) > 1: print('%-40s   ! nothing of this operation is written: one of its moves has no feed inside your limits' % '')
         if o['note']: print('%-40s   ! %s' % ('', o['note']))
     todo = edits(ops, a.thread)
 

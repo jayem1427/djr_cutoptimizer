@@ -6,7 +6,7 @@
 
 It serves one page to this computer only and stops a little after the window closes.
 """
-import argparse, http.server, json, os, re, secrets, subprocess, sys, threading, time, webbrowser
+import argparse, hashlib, http.server, json, os, re, secrets, subprocess, sys, threading, time, webbrowser
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, 'panel')]
@@ -15,7 +15,8 @@ import app_prefs, camcraft_feeds as feeds
 FILES = {'index.html': 'text/html; charset=utf-8', 'panel.js': 'text/javascript; charset=utf-8', 'IBMPlexSans-Variable.ttf': 'font/ttf'}
 JOBS = ('.cc', '.camproj')
 OWN_LIMITS = os.path.join(app_prefs.appdata(), 'djr_cutoptimizer', 'camcraft_limits.json')
-IDLE = 20   # seconds without a question from the window before the helper stops
+IDLE = 600   # seconds without a question from the window before the helper stops; a hidden window asks about once a minute
+CLOSED = 5   # the same, once the window says it closed (a reload asks again at once)
 
 
 def recent():
@@ -37,10 +38,11 @@ def limits_now():
 
 
 def keep_limits(limits):
-    """Saves limits typed here, only where the Fusion panel has none."""
-    if os.path.isfile(feeds.LIMITS): return
+    """Saves limits typed here, only where the Fusion panel has none. Returns where they now come from."""
+    if os.path.isfile(feeds.LIMITS): return 'Typed here, for this window only. Close it to go back to the limits saved by the Fusion panel.'
     os.makedirs(os.path.dirname(OWN_LIMITS), exist_ok=True)
     with open(OWN_LIMITS, 'w', encoding='utf-8') as f: json.dump(limits, f, indent=1)
+    return 'Your limits, saved by this panel.'
 
 
 def free_copy(path):
@@ -67,18 +69,27 @@ def propose(cam, q):
     job = json.loads(cam.call('get_job'))
     limits = {k: v for k, v in q['limits'].items() if v is not None}
     own = cam.has_ramp_rpm()
-    return job, feeds.propose(job, limits, ae.get, ramp_rpm=own)[1], ae, own
+    return job, feeds.propose(job, limits, ae.get, ramp_rpm=own, graph=True)[1], ae, own
+
+
+def stamp(path): return str(os.stat(path).st_mtime_ns) if path and os.path.isfile(path) else None
+
+
+def seal(when, ops): return hashlib.sha256(json.dumps([when, ops], sort_keys=True).encode()).hexdigest()
+
+
+def unused(limits):
+    """Settings of the Fusion panel that change its numbers and that this tool does not have."""
+    return 'Ramp at cutting speed is on in the Fusion panel. This panel does not have it: ramps keep the slower ramp speed.' if limits.get('rampAtCut') else ''
 
 
 def read(q):
-    source = ''
-    if not q.get('limits'): q['limits'], source = limits_now()
-    elif q.get('typed'): keep_limits(q['limits'])
-    stamp = os.stat(q['path']).st_mtime_ns if os.path.isfile(q.get('path') or '') else 0
+    if q.get('limits'): source = keep_limits(q['limits'])
+    else: q['limits'], source = limits_now()
+    when = stamp(q.get('path'))
     job, ops, ae, own = with_job(q.get('path'), lambda cam: propose(cam, q))
-    out = dict(path=q['path'], file=os.path.basename(q['path']), copy=os.path.basename(free_copy(q['path'])), stamp=str(stamp),
-               units=job.get('units', 'mm'), ops=ops, ae=ae, limits=q['limits'], rampRpm=own)
-    if source: out['limitsFrom'] = source
+    out = dict(path=q['path'], file=os.path.basename(q['path']), copy=os.path.basename(free_copy(q['path'])), stamp=when, seal=seal(when, ops),
+               units=job.get('units', 'mm'), ops=ops, ae=ae, limits=q['limits'], rampRpm=own, limitsFrom=source, unused=unused(q['limits']))
     return out
 
 
@@ -95,10 +106,12 @@ def check(job, todo):
 
 
 def save(q):
-    """Writes the chosen operations to a copy. The job itself is never the target."""
-    target = free_copy(os.path.abspath(q['path']))
+    """Writes the chosen operations to a copy. The job itself is never the target, and only the numbers that were on screen are written."""
+    target, when = free_copy(os.path.abspath(q['path'])), stamp(q['path'])
     def do(cam):
-        todo = [(n, c) for n, c in feeds.edits(propose(cam, q)[1]) if n in q['names']]
+        ops = propose(cam, q)[1]
+        if seal(when, ops) != q.get('seal'): raise ValueError('The job changed after these numbers were shown. Nothing was saved. Press Read again.')
+        todo = [(n, c) for n, c in feeds.edits(ops) if n in q['names']]
         for name, change in todo: cam.call('edit_operation', {'name': name, 'params': change})
         cam.call('save_project', {'path': target.replace('\\', '/'), 'overwrite': False})
         cam.call('open_project', {'path': target.replace('\\', '/')})
@@ -129,12 +142,12 @@ def locate(_):
 class Panel(http.server.ThreadingHTTPServer):
     def __init__(self, job, follow):
         super().__init__(('127.0.0.1', 0), Handler)
-        self.key, self.job, self.follow, self.last, self.busy = secrets.token_urlsafe(24), job, follow, time.time() + 40, threading.Lock()
+        self.key, self.job, self.follow, self.left, self.busy = secrets.token_urlsafe(24), job, follow, 120, threading.Lock()
         self.url = 'http://127.0.0.1:%d/?key=%s' % (self.server_port, self.key)
 
     def look(self, q):
         p = q.get('path')
-        return dict(look=app_prefs.look(self.follow), recent=recent(), path=self.job, camcraft=bool(feeds.find_cli()), stamp=str(os.stat(p).st_mtime_ns) if p and os.path.isfile(p) else None,
+        return dict(look=app_prefs.look(self.follow), recent=recent(), path=self.job, camcraft=bool(feeds.find_cli()), stamp=stamp(p),
                     copy=os.path.basename(free_copy(p)) if p else None)
 
 
@@ -158,15 +171,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self.local() or not secrets.compare_digest(self.headers.get('X-Key') or '', self.server.key): return self.answer(403, 'text/plain', b'no')
-        self.server.last = time.time()
         try:
             q = json.loads(self.rfile.read(int(self.headers.get('Content-Length') or 0)) or b'{}')
             what = self.path.split('/')[-1]
-            if what == 'look': out = self.server.look(q)
+            self.server.left = CLOSED if what == 'bye' else IDLE
+            if what == 'bye': out = {}
+            elif what == 'look': out = self.server.look(q)
             else:
                 with self.server.busy: out = {'read': read, 'save': save, 'browse': browse, 'locate': locate}[what](q)
         except (Exception, SystemExit) as e: out = dict(error=str(e) or type(e).__name__)
-        self.server.last = time.time()
         self.answer(200, 'application/json', json.dumps(out).encode())
 
 
@@ -189,7 +202,8 @@ def main():
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     if a.no_window: print(srv.url, flush=True)
     else: open_window(srv.url)
-    while time.time() - srv.last < IDLE or srv.busy.locked(): time.sleep(1)
+    while srv.left > 0 or srv.busy.locked():   # counted in steps, so a computer that slept does not end it
+        time.sleep(1); srv.left -= 1
 
 
 if __name__ == '__main__':

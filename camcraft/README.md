@@ -35,6 +35,8 @@ of the passes inside the hole, over half the thread length, at the finish deflec
 on every run and written only with `--thread`. It has not been cut.
 
 Limits:
+- When one move of an operation has no feed inside the limits, nothing of that operation is written.
+- The Fusion panel's *Ramp at cutting speed* and its per-tool helix and stickout values are not used here.
 - The flute count comes from the tool's name ("3FL", "3 FLUTE") when it has one.
 - The stick-out is taken as 1.25 x the flute length, as the panel does when it has none.
 - CamCraft can refuse what this writes: a thin contour finish at a high feed (NeoTech/Camcraft#10322), and a

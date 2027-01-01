@@ -11,8 +11,9 @@ function limitsFor(c) {
   const L = { nmax: Math.min(W.nmax, pos(c.nmax) ? c.nmax : W.nmax), Fmax: W.Fmax, slopeMax: W.slopeMax, vfmax: W.vfmax,
     hexMax: pos(W.hexMax) ? W.hexMax : c.mat.hexD * c.D, hmMin: pos(W.hmMin) ? W.hmMin : c.mat.hmMin, vcMin: W.vcMin, vcMax: W.vcMax };
   L.hmMinBase = L.hmMin; L.hmMin = R.minChipAtFullFeed(L.hmMin, W.feedReach);
-  if (W.usePow !== false && pos(W.pmax)) { L.Pmax = W.pmax; L.eta = W.eta || 1; }
-  if (pos(W.tmax)) { L.Tmax = W.tmax; L.eta = W.eta || 1; }
+  const eta = W.eta > 0 && W.eta <= 1 ? W.eta : W.eta > 1 && W.eta <= 100 ? W.eta / 100 : 0.8;   // panel.html: etaOf
+  if (W.usePow !== false && pos(W.pmax)) { L.Pmax = W.pmax; L.eta = eta; }
+  if (pos(W.tmax)) { L.Tmax = W.tmax; L.eta = eta; }
   if (pos(W.tir)) L.tir = W.tir;
   const so = pos(c.fluteLen) ? c.fluteLen * 1.25 : 3 * c.D, d = [];
   if (pos(W.deflMax)) d.push(W.deflMax);
@@ -32,7 +33,10 @@ function ramp(c, t, L) {   // rampLimits + rampAt: a full-width slot one lap dee
   const vc = W.rampVc >= 0 && W.rampVc !== "" && W.rampVc != null ? W.rampVc : (c.mat.rampVc || 0);
   const nCap = Math.floor(R.rpmForSpeed(vc, c.D));
   if (c.ownRpm && isFinite(nCap)) L.nmax = Math.min(L.nmax, nCap);
-  const chipMin = R.minRampChip(L.hexMax, W.rampChipMin) || 0;
+  let chipMin = R.minRampChip(L.hexMax, W.rampChipMin) || 0;
+  const tir = L.tir || 0, thin = L.hexMax - 2 * tir;
+  if (tir > 0 && thin < chipMin && thin > 0) chipMin = thin;   // runout wider than the chip window: the thin tooth may go under the min ramp chip
+  if (tir > 0 && L.hexMax - tir < chipMin + tir) return { ok: false, reason: "with this runout no feed keeps every tooth between the min ramp chip and the max chip" };
   L.hmMin = Math.max(L.hmMinBase || 0, chipMin * C.hmPerFz(c.D, c.D));
   const floor = Math.max(chipMin, (L.hmMinBase || 0) / C.hmPerFz(c.D, c.D)) + (L.tir || 0);
   const angle = Math.min(R.HELIX_ANGLE, pos(W.rampMax) ? W.rampMax : Infinity), pitch = R.pitch(c.dia, angle);
@@ -50,14 +54,31 @@ function ramp(c, t, L) {   // rampLimits + rampAt: a full-width slot one lap dee
     limit: vf < o.best.vf ? "the min ramp chip" : o.best.bindLabel };
 }
 
+/* Force over one turn of the tool, every half degree (the Fusion panel's "Force over one revolution"), and its exact peak. */
+function turn(c, t, ae, ap, n, vf) {
+  if (![ae, ap, n, vf].every(pos)) return null;
+  const fz = vf / (n * t.z), kc = C.cutModel(Object.assign({}, t, { ae, ap, fz, n })).kc, F = s => C.forceCurve(c.D, t.z, t.helix, ae, ap, fz, kc, s);
+  const peak = C.forceStats(F(0.05), 0.05).peak;
+  return isFinite(peak) ? { peak: +peak.toFixed(1), force: F(0.5).map(v => +v.toFixed(1)) } : null;
+}
+/* Both curves with the force limit that held for this cut: the typed one, or less where the tool would bend too far. */
+function graph(c, t, L, ae, ap, n, vf) {
+  const w = c.now || {}, apNow = c.mode === "ramp" ? (w.pitch || (pos(w.angle) ? R.pitch(c.dia, w.angle) : 0)) : ap;
+  return { now: turn(c, t, ae, apNow, w.n, w.vf), next: turn(c, t, ae, ap, n, vf), max: +L.Fmax.toFixed(1), bends: !!L.deflBinds };
+}
+
 const out = inp.cuts.map(c => {
-  const t = { D: c.D, z: c.z, helix: c.helix || W.helixDefault || 45, kc1: c.mat.kc1, mc: c.mat.mc }, L = limitsFor(c);
-  if (c.mode === "ramp") return Object.assign({ id: c.id, version: C.VERSION }, ramp(c, t, L));
+  const t = { D: c.D, z: c.z, helix: c.helix || W.helixDefault || 45, kc1: c.mat.kc1 * (pos(W.kcal) ? W.kcal : 1), mc: c.mat.mc }, L = limitsFor(c);
+  if (c.mode === "ramp") {
+    const r = ramp(c, t, L);
+    return Object.assign({ id: c.id, version: C.VERSION }, r, inp.graph && r.ok ? { graph: graph(c, t, L, c.D, r.pitch, r.n, r.vf) } : {});
+  }
   const o = C.optimize(t, L, { aeLock: c.ae, apLock: c.ap, kind: c.kind }), b = o.best;
   if (!o.ok || !b) return { id: c.id, ok: false, reason: o.reason || "no feasible cut inside the limits" };
   let limit = b.bindLabel || b.bind || null;
   if (b.bind === "force" && L.deflBinds) limit = "tool deflection";
   if (b.bind === "force" && L.stressBinds) limit = "tool bending stress";
-  return { id: c.id, ok: true, n: b.n, vf: b.vf, fz: b.fz, hex: b.hex, hm: b.hm, F: b.peak, P: b.Pc, limit, version: C.VERSION };
+  return { id: c.id, ok: true, n: b.n, vf: b.vf, fz: b.fz, hex: b.hex, hm: b.hm, F: b.peak, P: b.Pc, limit, version: C.VERSION,
+    graph: inp.graph ? graph(c, t, L, c.ae, c.ap, b.n, b.vf) : undefined };
 });
 process.stdout.write(JSON.stringify(out));

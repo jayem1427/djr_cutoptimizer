@@ -11,6 +11,7 @@ It takes CamCraft's theme and text size, and changes with them. Numbers use the 
 - **Only one real job has been checked, in 6061.** 7075 uses the same numbers. Other materials keep the feeds they have.
 - **No part has been cut from a job this panel saved.** Start with a feed override you can turn down.
 - **Thread mill numbers have never been cut.** The panel doesn't write them.
+- **The force is calculated, not measured.** It assumes a steady cut and equal teeth, so corners, runout and a worn tool peak higher.
 - A force limit is only as good as the limits you type. They are not read from your machine.
 
 ## Set it up once
@@ -35,7 +36,7 @@ Download `cut_optimizer_for_camcraft` from the release page and unzip it. Keep i
 
 ![Each operation with its feed now and proposed](images/camcraft/2-list.png)
 
-**4. Click an operation** to see its spindle speed, ramp and cutting force.
+**4. Click an operation** to see its spindle speed, its ramp, and the force over one revolution of the tool. This is the graph of the Fusion panel: each hump is a tooth, the thin line is the cut now, the filled one is the proposed cut, and the dashed line is the limit. *Tight* means the peak is at 90 % of the limit or more. *Cut* and *Ramp* switch between the two moves.
 
 ![One operation opened](images/camcraft/3-detail.png)
 
@@ -43,11 +44,11 @@ Download `cut_optimizer_for_camcraft` from the release page and unzip it. Keep i
 
 ![A radial cut of 0.02 mm typed in for a bore finish](images/camcraft/4-radial-cut.png)
 
-**6. Check your limits** at the bottom of the list. If you use the Fusion add-in, these are the limits you saved there, and a change here lasts until you close the window. Otherwise you get starting values: set your own, and the panel remembers them.
+**6. Check your limits** at the bottom of the list. If you use the Fusion add-in, these are the limits you saved there, and a change here lasts until you close the window. They are in metric units, also for an inch job. Otherwise you get starting values: set your own, and the panel remembers them.
 
 ![The limits](images/camcraft/5-limits.png)
 
-**7. Press *Save a copy*.** `part.cc` becomes `part.djr.cc`. Your job is not changed, and an older copy is never replaced.
+**7. Press *Save a copy*.** `part.cc` becomes `part.djr.cc`. Your job is not changed, and an older copy is never replaced. Only the numbers on screen are saved: if the job was saved again in CamCraft, the panel asks you to press *Read again* first.
 
 ![The message after saving](images/camcraft/6-saved.png)
 
@@ -57,7 +58,7 @@ Download `cut_optimizer_for_camcraft` from the release page and unzip it. Keep i
 
 | Operation | What changes |
 |---|---|
-| Face, 2D Adaptive, adaptive 2D and 3D Pocket | Feed, spindle speed, and the feed and spindle speed of a helical ramp |
+| Face, 2D Adaptive, adaptive 2D and 3D Pocket | Feed, spindle speed, and the feed, spindle speed and angle (1.5 deg) of a helical ramp |
 | Helical Bore | Feed, stepdown and spindle speed |
 | 2D Contour | Feed and spindle speed, once you type its radial cut |
 | Drills, chamfers, ring pockets, thread mills | Nothing |
@@ -66,6 +67,7 @@ Stepover and depth stay as you set them, except a bore's stepdown.
 
 ## If something looks wrong
 
+- **An operation says no feed fits your limits.** The whole operation is kept, so its feed now is over one of them. Take a smaller stepover or depth, or check the limits.
 - **The ramp spindle speed is missing.** CamCraft 0.34.0 as released can't store one. The ramp then runs at the cutting speed, which can weld chips in aluminium. The panel says so on the operation.
 - **CamCraft refuses an operation after you press Generate.** It can refuse a fast, thin finishing contour. Lower that feed in CamCraft.
 - **The colours are Dark instead of your theme.** Your theme is newer than the panel, or its file can't be read.
