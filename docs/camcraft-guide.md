@@ -4,15 +4,15 @@ A small window that sits next to CamCraft. It shows the feed of each operation n
 
 ![CamCraft and the panel, placed side by side](images/camcraft/side-by-side.png)
 
-It takes CamCraft's theme and text size, and changes with them. Numbers use the job's own unit, mm or inch.
+It takes CamCraft's theme and text size, and changes with them. Feeds and sizes use the job's own unit, mm or inch. The limits are always metric.
 
 ## Before you cut
 
-- **Only one real job has been checked, in 6061.** 7075 uses the same numbers. Other materials keep the feeds they have.
+- **Only one real job has been checked, in 6061.** 7075 uses the same numbers and hasn't been checked. Other materials keep the feeds they have.
 - **No part has been cut from a job this panel saved.** Start with a feed override you can turn down.
 - **Thread mill numbers have never been cut.** The panel doesn't write them.
 - **The force is calculated, not measured.** It assumes a steady cut and equal teeth, so corners, runout and a worn tool peak higher.
-- A force limit is only as good as the limits you type. They are not read from your machine.
+- **The feeds are only as good as the limits you type.** They are not read from your machine.
 
 ## Set it up once
 
@@ -44,7 +44,7 @@ Download `cut_optimizer_for_camcraft` from the release page and unzip it. Keep i
 
 ![A radial cut of 0.1 mm typed in for a bore finish](images/camcraft/4-radial-cut.png)
 
-**6. Check your limits** at the bottom of the list. If you use the Fusion add-in, these are the limits you saved there, and a change here lasts until you close the window. They are in metric units, also for an inch job. Otherwise you get starting values: set your own, and the panel remembers them.
+**6. Check your limits** at the bottom of the list. If you use the Fusion add-in, these are the limits you saved there, and a change here lasts until you close the window. Otherwise you get starting values: set your own, and the panel remembers them.
 
 ![The limits](images/camcraft/5-limits.png)
 
@@ -67,9 +67,9 @@ Stepover and depth stay as you set them, except a bore's stepdown.
 
 ## If something looks wrong
 
-- **An operation says no feed fits your limits.** The whole operation is kept, so its feed now is over one of them. Take a smaller stepover or depth, or check the limits.
+- **An operation says no feed fits your limits.** The whole operation is kept, so its feed now breaks one of them. The line below it says what to change. For a finishing contour, take more off the wall.
 - **A number you typed has a red border.** It isn't a number above 0. Nothing is saved until you correct it.
 - **An operation says its ramp has no feed of its own.** Set a ramp feed in CamCraft, save, and press *Read again*.
-- **The ramp spindle speed is missing.** CamCraft 0.34.0 as released can't store one. The ramp then runs at the cutting speed, which can weld chips in aluminium. The panel says so on the operation.
-- **The colours are Dark instead of your theme.** Your theme is newer than the panel, or its file can't be read.
+- **The ramp spindle speed is missing.** CamCraft 0.34.0 as released can't store one. The ramp then runs at the cutting speed, which can weld chips in aluminum. The panel says so on the operation. A CamCraft that can store one shows a *Ramp spindle* line too.
+- **The colors are Dark instead of your theme.** Your theme is newer than the panel, or its file can't be read.
 - **The flute count is wrong.** The panel trusts the tool's name ("3FL") over the stored number.
