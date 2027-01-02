@@ -23,6 +23,7 @@ You need Windows and three free programs:
 3. **Node.js** from [nodejs.org](https://nodejs.org/).
 
 Download `cut_optimizer_for_camcraft` from the release page and unzip it. Keep its files together.
+That zip isn't published yet. Until it is, press *Code*, then *Download ZIP* on this repository's main page, and unzip that instead.
 
 ## Use it
 
