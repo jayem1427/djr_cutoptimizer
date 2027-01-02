@@ -2,7 +2,18 @@
 
 Sets the feeds and speeds of a CamCraft job from this add-in's model, without Fusion.
 
-**Most people want the panel:** double-click `Cut optimizer for CamCraft.bat`. The [guide](../docs/camcraft-guide.md) has pictures.
+**Most people want the panel:** double-click `Cut optimizer for CamCraft.bat`. The [guide](../docs/camcraft-guide.md) shows each step.
+
+![CamCraft in its Dark theme, with the panel beside it: one operation open, its feed and ramp now and proposed, and the force over one revolution](../docs/images/camcraft/look-dark.png)
+
+The panel takes CamCraft's own theme and text size:
+
+| SolidCraft 95 | Blueprint | Amber Phosphor |
+|---|---|---|
+| ![CamCraft and the panel in SolidCraft 95](../docs/images/camcraft/look-solidcraft-95.png) | ![CamCraft and the panel in Blueprint](../docs/images/camcraft/look-blueprint.png) | ![CamCraft and the panel in Amber Phosphor](../docs/images/camcraft/look-amber-phosphor.png) |
+
+The panel is a window of its own, placed beside CamCraft in these pictures. The job's toolpaths aren't generated yet, so CamCraft lists them as issues.
+
 The rest of this page is the command line. Both read the same `propose()` in `camcraft_feeds.py`, so they show the same numbers.
 
     python camcraft/camcraft_feeds.py JOB.cc                      # table: now, proposed, which limit governs
